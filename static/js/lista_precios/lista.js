@@ -88,7 +88,7 @@ function actualizarBoton() {
 
 function pintarErrores(card, item) {
     const caja = card.querySelector("[data-errores]");
-    const lista = [...(item.errores || []), ...erroresDe(item.filas)];
+    const lista = [...(item.errores || []), ...erroresDe(item.filas, item.producto.precio_menudeo)];
     caja.innerHTML = "";
     lista.forEach(e => { const li = document.createElement("li"); li.textContent = e; caja.append(li); });
     caja.classList.toggle("hidden", !lista.length);
@@ -145,7 +145,6 @@ function pintarTarjeta(item, i) {
 
     crearEditor(editorBox, {
         filas: item.filas,
-        menudeo: () => p.precio_menudeo,
         onCambio: (filas) => {
             item.filas = filas;
             item.errores = [];
@@ -267,7 +266,7 @@ function abrirResumen() {
         const c = cambiosDe(it);
         for (const k in total) total[k] += c[k];
     });
-    const conErrores = conCambios.filter(it => erroresDe(it.filas).length);
+    const conErrores = conCambios.filter(it => erroresDe(it.filas, it.producto.precio_menudeo).length);
     const cuerpo = $("lp-modal-cuerpo");
     cuerpo.innerHTML = "";
     const s = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;

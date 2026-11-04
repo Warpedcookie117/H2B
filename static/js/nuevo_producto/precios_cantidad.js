@@ -33,14 +33,14 @@ export function initPreciosCantidad({ menudeoInput }) {
     let soloLectura = false;
     function editable(filas) {
         soloLectura = false;
-        editor = crearEditor(contenedor, { filas, menudeo, onCambio: sincronizar });
+        editor = crearEditor(contenedor, { filas, onCambio: sincronizar });
         copiarBox.classList.remove("hidden");
         sincronizar(editor.getFilas());
     }
 
     function sincronizar(filas) {
         oculto.value = JSON.stringify(limpiarFilas(filas));
-        const lista = erroresDe(filas);
+        const lista = erroresDe(filas, menudeo());
         errores.innerHTML = "";
         lista.forEach(e => { const li = document.createElement("li"); li.textContent = e; errores.append(li); });
         errores.classList.toggle("hidden", !lista.length);
@@ -121,7 +121,8 @@ export function initPreciosCantidad({ menudeoInput }) {
     // Un Enter en las piezas o el precio tampoco debe registrar el producto.
     contenedor.addEventListener("keydown", (e) => { if (e.key === "Enter") e.preventDefault(); });
 
-    menudeoInput?.addEventListener("input", () => editor?.refrescar());
+    // Si cambia el menudeo, se vuelve a revisar que ningún precio por cantidad lo pase.
+    menudeoInput?.addEventListener("input", () => { if (!soloLectura && editor) sincronizar(editor.getFilas()); });
 
     // ---------- Último que registraste ----------
     fetch(seccion.dataset.urlUltimo)
@@ -145,7 +146,7 @@ export function initPreciosCantidad({ menudeoInput }) {
         /** Producto que ya existe (solo se le agrega inventario): se enseñan sin editar y no se mandan. */
         deExistente(producto) {
             soloLectura = true;
-            crearEditor(contenedor, { filas: copiarFilas(producto.presentaciones), menudeo, soloLeer: true });
+            crearEditor(contenedor, { filas: copiarFilas(producto.presentaciones), soloLeer: true });
             copiarBox.classList.add("hidden");
             oculto.value = "";
             errores.classList.add("hidden");

@@ -313,11 +313,13 @@ class Producto(models.Model):
 # ============================================================
 # PRECIOS POR CANTIDAD (Media docena, Decena, Caja)
 #
-# Precio de un paquete de piezas del mismo producto, además de menudeo,
-# mayoreo y docena. El inventario sigue en piezas: vender 2 cajas de 24
-# descuenta 48. Los tipos son fijos (nadie escribe nombres); solo la Caja
-# dice cuántas piezas trae. Las reglas viven en
-# inventario/services/presentacion_service.py.
+# Precio POR PIEZA que aplica desde cierta cantidad del mismo producto,
+# igual que la docena (precio_docena, desde 12): media docena desde 6,
+# decena desde 10 y caja desde las piezas que diga (`piezas`). Ejemplo:
+# media docena $25 → 8 piezas = 8 × $25. Los tipos son fijos (nadie
+# escribe nombres). Las reglas viven en
+# inventario/services/presentacion_service.py; el POS elige el escalón en
+# static/js/pos/precios.js.
 # ============================================================
 
 class TipoPresentacion(models.TextChoices):
@@ -329,8 +331,8 @@ class TipoPresentacion(models.TextChoices):
 class Presentacion(models.Model):
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name="presentaciones")
     tipo = models.CharField(max_length=20, choices=TipoPresentacion.choices)
-    piezas = models.PositiveIntegerField()
-    precio = models.DecimalField(max_digits=10, decimal_places=1)
+    piezas = models.PositiveIntegerField()                          # desde cuántas piezas aplica
+    precio = models.DecimalField(max_digits=10, decimal_places=1)   # de UNA pieza
 
     class Meta:
         ordering = ["piezas", "tipo"]

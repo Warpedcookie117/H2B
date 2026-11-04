@@ -36,11 +36,10 @@ if (seccion) {
     function montar() {
         editor = crearEditor(contenedor, {
             filas,
-            menudeo: () => seccion.dataset.menudeo,
             soloLeer: !puedeEditar,
             onCambio: (nuevas) => {
                 filas = nuevas;
-                const lista = erroresDe(filas);
+                const lista = erroresDe(filas, seccion.dataset.menudeo);
                 pintarErrores(lista);
                 decir("");
                 if (boton) boton.disabled = lista.length > 0 || firma(filas) === firma(originales);

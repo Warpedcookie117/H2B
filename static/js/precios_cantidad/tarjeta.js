@@ -1,18 +1,21 @@
 // ============================================================
 // PRECIOS POR CANTIDAD — editor de una tarjeta (Media docena, Decena, Caja)
 //
+// Precio de UNA pieza que aplica desde cierta cantidad: media docena desde 6,
+// decena desde 10, caja desde las piezas que se escriban.
+//
 // Lo usan el alta del producto, la Lista de precios y el detalle. Solo pinta
 // y junta las filas; las reglas de verdad están en el servidor
 // (inventario/services/presentacion_service.py), que es el que valida al guardar.
 //
-// Forma de una fila: { tipo: "caja", piezas: 24, precio: "550" }
+// Forma de una fila: { tipo: "caja", piezas: 48, precio: "22" }
 // ============================================================
 
 // color: el mismo del botón en el POS (static/css/pos.css, .pos-pres--*)
 export const TIPOS = [
     { tipo: "media_docena", nombre: "Media docena", piezas: 6,    color: "bg-[#FB5607] text-white" },
     { tipo: "decena",       nombre: "Decena",       piezas: 10,   color: "bg-[#00BBF9] text-black" },
-    { tipo: "caja",         nombre: "Caja",         piezas: null, color: "bg-[#06D6A0] text-black" },   // la dueña escribe las piezas
+    { tipo: "caja",         nombre: "Caja",         piezas: null, color: "bg-[#06D6A0] text-black" },   // la dueña escribe desde cuántas
 ];
 const POR_TIPO = Object.fromEntries(TIPOS.map(t => [t.tipo, t]));
 export const PIEZAS_MINIMAS_CAJA = 2;
@@ -42,28 +45,37 @@ export function copiarFilas(presentaciones) {
     return (presentaciones || []).map(p => ({ tipo: p.tipo, piezas: p.piezas, precio: p.precio }));
 }
 
-/** "Caja de 24 a $550 · Media docena a $150", para resúmenes de una línea. */
+/** "Media docena desde 6: $25.00 c/u · Caja desde 48: $22.00 c/u", para resúmenes de una línea. */
 export function resumen(presentaciones) {
     return (presentaciones || [])
-        .map(p => `${p.tipo === "caja" ? `Caja de ${p.piezas}` : POR_TIPO[p.tipo]?.nombre} a ${dinero(p.precio)}`)
+        .map(p => `${POR_TIPO[p.tipo]?.nombre} desde ${p.piezas}: ${dinero(p.precio)} c/u`)
         .join(" · ");
 }
 
-/** Errores que se pueden ver antes de mandar (el servidor revisa todo otra vez). */
-export function erroresDe(filas) {
+/**
+ * Errores que se pueden ver antes de mandar (el servidor revisa todo otra vez).
+ * menudeo: si se pasa, avisa cuando un precio pasa del menudeo (casi seguro
+ * se escribió el total de la caja en vez del precio de una pieza).
+ */
+export function erroresDe(filas, menudeo = null) {
     const errores = [];
     const vistas = new Set();
+    const men = numero(menudeo);
     for (const f of filas) {
         if (String(f.precio ?? "").trim() === "") continue;
         const t = POR_TIPO[f.tipo];
         const precio = numero(f.precio);
-        if (precio === null || precio <= 0) errores.push(`${t.nombre}: el precio tiene que ser mayor a $0.`);
         const piezas = t.piezas ?? parseInt(f.piezas, 10);
+        const nombre = t.piezas === null ? `Caja de ${piezas || "?"}` : t.nombre;
+        if (precio === null || precio <= 0) errores.push(`${t.nombre}: el precio tiene que ser mayor a $0.`);
+        else if (men && precio > men) {
+            errores.push(`${nombre}: escribe el precio de UNA pieza. ${dinero(precio)} es más que el menudeo (${dinero(men)}).`);
+        }
         if (t.piezas === null && !(piezas >= PIEZAS_MINIMAS_CAJA)) {
-            errores.push(`Caja: escribe cuántas piezas trae (${PIEZAS_MINIMAS_CAJA} o más).`);
+            errores.push(`Caja: escribe desde cuántas piezas aplica (${PIEZAS_MINIMAS_CAJA} o más).`);
         }
         const clave = `${f.tipo}-${piezas}`;
-        if (vistas.has(clave)) errores.push(`${t.tipo === "caja" ? `Caja de ${piezas}` : t.nombre} está dos veces.`);
+        if (vistas.has(clave)) errores.push(`${nombre} está dos veces.`);
         vistas.add(clave);
     }
     return [...new Set(errores)];
@@ -72,12 +84,11 @@ export function erroresDe(filas) {
 /**
  * Pinta el editor dentro de `contenedor`.
  *   filas:     filas iniciales
- *   menudeo:   () => precio de menudeo actual (para "sale a" y el aviso), o null
  *   onCambio:  (filas) => void, cada vez que algo cambia
  *   soloLeer:  true para enseñarlos sin poder editar
- * Regresa { getFilas, setFilas, refrescar }.
+ * Regresa { getFilas, setFilas }.
  */
-export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCambio = () => {}, soloLeer = false } = {}) {
+export function crearEditor(contenedor, { filas = [], onCambio = () => {}, soloLeer = false } = {}) {
     let estado = filas.map(f => ({ ...f }));
 
     const lista = document.createElement("div");
@@ -108,33 +119,18 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
                 pintar();
                 avisar();
                 const inputs = lista.querySelectorAll("input");
-                // Caja: primero las piezas; las demás: el precio.
+                // Caja: primero desde cuántas piezas; las demás: el precio.
                 inputs[inputs.length - (t.piezas === null ? 2 : 1)]?.focus();
             });
             botones.append(b);
         }
     }
 
-    function textoAyuda(f) {
-        const t = POR_TIPO[f.tipo];
-        const piezas = t.piezas ?? parseInt(f.piezas, 10);
-        const precio = numero(f.precio);
-        if (!(piezas >= 1) || precio === null || precio <= 0) return { ayuda: "", aviso: "" };
-        const ayuda = `Cada pieza sale a ${dinero(precio / piezas)}`;
-        const men = numero(menudeo());
-        const sueltas = men ? men * piezas : null;
-        const aviso = sueltas && precio > sueltas
-            ? `Ojo: así sale más caro. ${piezas} piezas sueltas cuestan ${dinero(sueltas)}.`
-            : "";
-        return { ayuda, aviso };
-    }
-
-    function pintarAyuda(fila, f) {
-        const { ayuda, aviso } = textoAyuda(f);
-        fila.querySelector("[data-ayuda]").textContent = ayuda;
-        const a = fila.querySelector("[data-aviso]");
-        a.textContent = aviso;
-        a.classList.toggle("hidden", !aviso);
+    function texto(clase, contenido) {
+        const span = document.createElement("span");
+        span.className = clase;
+        span.textContent = contenido;
+        return span;
     }
 
     function pintar() {
@@ -155,18 +151,14 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
 
             const linea = document.createElement("div");
             linea.className = "flex flex-wrap items-center gap-2";
+            linea.append(texto(`font-black text-sm border-2 border-black px-2 py-0.5 ${t.color}`, t.nombre));
 
-            const nombre = document.createElement("span");
-            nombre.className = `font-black text-sm border-2 border-black px-2 py-0.5 ${t.color}`;
-            nombre.textContent = t.piezas === null ? "Caja de" : t.nombre;
-            linea.append(nombre);
-
+            // "Media docena  desde 6 piezas, cada una a $[25]"
+            // "Caja  desde [48] piezas, cada una a $[22]"
             if (soloLeer) {
-                const texto = document.createElement("span");
-                texto.className = "font-black text-sm";
-                texto.textContent = (t.piezas === null ? `${f.piezas} piezas ` : "") + `a ${dinero(f.precio)}`;
-                linea.append(texto);
+                linea.append(texto("font-black text-sm", `desde ${f.piezas} piezas: ${dinero(f.precio)} cada una`));
             } else {
+                linea.append(texto("text-sm font-black", "desde"));
                 if (t.piezas === null) {
                     const piezas = document.createElement("input");
                     piezas.type = "number";
@@ -177,16 +169,13 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
                     piezas.value = f.piezas ?? "";
                     piezas.style.fontSize = "16px";
                     piezas.className = "w-20 border-2 border-black px-2 py-1 font-black text-center";
-                    piezas.addEventListener("input", () => { f.piezas = piezas.value; pintarAyuda(fila, f); avisar(); });
-                    const pz = document.createElement("span");
-                    pz.className = "text-sm font-black";
-                    pz.textContent = "piezas";
-                    linea.append(piezas, pz);
+                    piezas.addEventListener("input", () => { f.piezas = piezas.value; avisar(); });
+                    linea.append(piezas);
+                } else {
+                    linea.append(texto("text-sm font-black", String(t.piezas)));
                 }
+                linea.append(texto("text-sm font-black", "piezas, cada una a $"));
 
-                const signo = document.createElement("span");
-                signo.className = "font-black text-sm";
-                signo.textContent = "a $";
                 const precio = document.createElement("input");
                 precio.type = "number";
                 precio.min = "0";
@@ -196,16 +185,9 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
                 precio.value = f.precio ?? "";
                 precio.style.fontSize = "16px";
                 precio.className = "w-24 border-2 border-black px-2 py-1 font-black text-center";
-                precio.addEventListener("input", () => { f.precio = precio.value; pintarAyuda(fila, f); avisar(); });
-                linea.append(signo, precio);
-            }
+                precio.addEventListener("input", () => { f.precio = precio.value; avisar(); });
+                linea.append(precio);
 
-            const ayuda = document.createElement("span");
-            ayuda.dataset.ayuda = "";
-            ayuda.className = "text-xs font-bold text-black/60";
-            linea.append(ayuda);
-
-            if (!soloLeer) {
                 const quitar = document.createElement("button");
                 quitar.type = "button";
                 quitar.textContent = "Quitar";
@@ -214,13 +196,8 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
                 linea.append(quitar);
             }
 
-            const aviso = document.createElement("p");
-            aviso.dataset.aviso = "";
-            aviso.className = "hidden mt-1 text-xs font-bold text-[#B5005A]";
-
-            fila.append(linea, aviso);
+            fila.append(linea);
             lista.append(fila);
-            pintarAyuda(fila, f);
         });
 
         if (!soloLeer) pintarBotones();
@@ -231,7 +208,5 @@ export function crearEditor(contenedor, { filas = [], menudeo = () => null, onCa
     return {
         getFilas: () => estado.map(f => ({ ...f })),
         setFilas(nuevas) { estado = (nuevas || []).map(f => ({ ...f })); pintar(); avisar(); },
-        /** Vuelve a calcular "sale a" y el aviso (p. ej. si cambió el menudeo). */
-        refrescar() { lista.querySelectorAll(":scope > div").forEach((fila, i) => estado[i] && pintarAyuda(fila, estado[i])); },
     };
 }

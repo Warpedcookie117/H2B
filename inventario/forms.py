@@ -400,6 +400,12 @@ class ProductoForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
 
+        # Precio por cantidad = precio de UNA pieza: no puede pasar del menudeo.
+        for error in presentacion_service.revisar_contra_menudeo(
+            cleaned.get("presentaciones_json") or [], cleaned.get("precio_menudeo")
+        ):
+            self.add_error("presentaciones_json", error)
+
         # ============================================================
         # NORMALIZACIÓN GTIN-13: UPC-A (12 dígitos) → EAN-13 (13 dígitos)
         # El mismo producto físico puede leerse como UPC-A o EAN-13 según

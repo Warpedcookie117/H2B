@@ -3,7 +3,7 @@
 import { aplicarPreciosGlobales } from "./precios.js";
 import { aplicarOfertas } from "./ofertas.js";
 import { actualizarTotales } from "./totales.js";
-import { onCarritoActualizado, setLastAddedId, piezasItem } from "./core.js";
+import { onCarritoActualizado, setLastAddedId } from "./core.js";
 
 // Estado global del carrito (viene de core.js)
 import { carrito } from "./core.js";
@@ -23,8 +23,7 @@ export function agregarProducto(id, nombre, precios, stock_piso, stock_bodega, s
         return;
     }
 
-    // Escanear otra vez suma una PIEZA: no se suma al renglón de la caja.
-    const existente = carrito.find(p => p.id === id && !p.es_regalo && !p.presentacion);
+    const existente = carrito.find(p => p.id === id && !p.es_regalo);
 
     if (existente) {
         existente.cantidad++;
@@ -137,18 +136,12 @@ export function cambiarCantidad(index, nuevaCantidad) {
 
 
 // ============================================================
-// 4. Cambiar modo de precio (MEN / MAY / DOC / AUTO)
+// 4. Cambiar modo de precio (MEN / MAY / DOC / AUTO / PC<id> = precio por cantidad)
 // ============================================================
 
 export function cambiarModoPrecio(index, modo) {
     if (!carrito[index]) {
         console.warn(`[POS:carrito] cambiarModoPrecio → idx=${index} NO EXISTE`);
-        return;
-    }
-
-    // MEN/MAY/DOC/AUTO en un renglón de caja lo regresa a piezas.
-    if (carrito[index].presentacion) {
-        elegirPresentacion(index, null, modo);
         return;
     }
 
@@ -165,77 +158,23 @@ export function cambiarModoPrecio(index, modo) {
 
 
 // ============================================================
-// 4b. Precio por cantidad (Media docena, Decena, Caja)
+// 4b. Precios por cantidad cambiaron (websocket)
 // ============================================================
 
-// Pasa el renglón a una presentación (presentacionId) o lo regresa a piezas
-// (null, con modoPieza). La cantidad se conserva: 3 piezas → 3 cajas. Si ya
-// hay otro renglón del mismo producto vendido igual, se juntan.
-export function elegirPresentacion(index, presentacionId, modoPieza = "AUTO") {
-    const item = carrito[index];
-    if (!item || item.es_regalo || item.es_servicio) return;
-
-    const pres = presentacionId == null
-        ? null
-        : (item.precios?.pres || []).find(p => p.id === presentacionId);
-    if (presentacionId != null && !pres) {
-        console.warn(`[POS:carrito] elegirPresentacion → presentación ${presentacionId} no existe en "${item.nombre}"`);
-        return;
+// Los renglones del producto toman los precios por cantidad nuevos. Si el
+// que estaba forzado ya no existe, precios.js lo regresa a AUTO.
+export function actualizarPresentaciones(id, lista) {
+    let tocados = 0;
+    for (const item of carrito) {
+        if (item.id !== id || item.es_regalo || item.es_servicio || !item.precios) continue;
+        item.precios.pres = lista;
+        tocados++;
     }
-
-    const destino = carrito.findIndex((p, i) =>
-        i !== index && p.id === item.id && !p.es_regalo && !p.es_servicio &&
-        (p.presentacion?.id ?? null) === (pres?.id ?? null)
-    );
-
-    if (destino >= 0) {
-        carrito[destino].cantidad += item.cantidad;
-        if (!pres) carrito[destino].modo_precio = modoPieza;
-        carrito.splice(index, 1);
-        console.log(`[POS:carrito] elegirPresentacion → "${item.nombre}" juntado con el renglón ${destino}`);
-    } else {
-        item.presentacion      = pres ? { ...pres } : null;
-        item.modo_precio       = pres ? "PRES" : modoPieza;
-        item.oferta_activa     = null;
-        item.precio_sin_oferta = null;
-        if (pres) item.promos_pendientes = [];   // la caja no lleva regalo
-        console.log(`[POS:carrito] elegirPresentacion → "${item.nombre}" ahora ${pres ? pres.nombre : "por pieza"}`);
-    }
-
+    if (!tocados) return;
     aplicarPreciosGlobales();
     aplicarOfertas();
     actualizarTotales();
     onCarritoActualizado();
-}
-
-// Precios por cantidad de un producto cambiaron (websocket o cuenta
-// pendiente vieja): los renglones toman el precio nuevo, y si una
-// presentación ya no existe ese renglón vuelve a piezas (3 cajas de 24 =
-// 72 piezas) para no perder lo que se iba a vender. Regresa los nombres
-// de las que ya no existen, para avisarle a la cajera.
-export function actualizarPresentaciones(id, lista, { recalcular = true } = {}) {
-    const quitadas = [];
-    for (const item of carrito) {
-        if (item.id !== id || item.es_regalo || item.es_servicio) continue;
-        if (item.precios) item.precios.pres = lista;
-        if (!item.presentacion) continue;
-        const nueva = lista.find(p => p.id === item.presentacion.id);
-        if (nueva) {
-            item.presentacion = { ...nueva };
-        } else {
-            quitadas.push(`${item.nombre} (${item.presentacion.nombre.toLowerCase()})`);
-            item.cantidad     = piezasItem(item);
-            item.presentacion = null;
-            item.modo_precio  = "AUTO";
-        }
-    }
-    if (recalcular) {
-        aplicarPreciosGlobales();
-        aplicarOfertas();
-        actualizarTotales();
-        onCarritoActualizado();
-    }
-    return quitadas;
 }
 
 
@@ -351,17 +290,25 @@ export function obtenerSnapshotCarrito() {
 export function cargarCarrito(items) {
     console.log(`[POS:carrito] cargarCarrito — cargando ${items.length} items`);
     carrito.length = 0;
-    for (const item of items) carrito.push(item);
+    for (const item of items) {
+        // Cuenta guardada con el formato de antes, cuando el renglón contaba
+        // cajas: se pasa a piezas (2 cajas de 48 = 96) y, si ya había un
+        // renglón de ese producto, se juntan.
+        if (item.presentacion) {
+            item.cantidad = (Number(item.cantidad) || 1) * (Number(item.presentacion.piezas) || 1);
+            delete item.presentacion;
+            item.modo_precio = "AUTO";
+            const mismo = carrito.find(p => p.id === item.id && !p.es_regalo && !p.es_servicio);
+            if (mismo) { mismo.cantidad += item.cantidad; continue; }
+        }
+        carrito.push(item);
+    }
 
     // Los precios por cantidad pudieron cambiar desde que se guardó la
     // cuenta: se toman los de la card de hoy.
-    const quitadas = [];
-    for (const id of new Set(carrito.filter(i => i.presentacion).map(i => i.id))) {
-        const card = document.querySelector(`.producto-item[data-id="${id}"]`);
-        quitadas.push(...actualizarPresentaciones(id, leerPresentaciones(card), { recalcular: false }));
-    }
-    if (quitadas.length) {
-        document.dispatchEvent(new CustomEvent("pos:presentaciones-quitadas", { detail: { quitadas } }));
+    for (const item of carrito) {
+        if (item.es_regalo || item.es_servicio || !item.precios) continue;
+        item.precios.pres = leerPresentaciones(document.querySelector(`.producto-item[data-id="${item.id}"]`));
     }
 
     aplicarPreciosGlobales();

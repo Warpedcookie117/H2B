@@ -104,13 +104,13 @@ function buscarYMostrar(texto) {
     document.getElementById("consulta-may").textContent = `$${may.toFixed(2)}`;
     document.getElementById("consulta-doc").textContent = doc && doc > 0 ? `$${doc.toFixed(2)}` : "N/A";
 
-    // Precios por cantidad (Caja, Media docena…), si el producto tiene.
+    // Precios por cantidad (por pieza, desde N piezas), si el producto tiene.
     const paquetesEl = document.getElementById("consulta-paquetes");
     if (paquetesEl) {
         let paquetes = [];
         try { paquetes = JSON.parse(producto.dataset.presentaciones || "[]"); } catch { paquetes = []; }
         paquetesEl.textContent = paquetes
-            .map(p => `${p.nombre} a $${Number(p.precio).toFixed(2)}`)
+            .map(p => `${p.tipo === "caja" ? "Caja" : p.nombre} (desde ${p.piezas}): $${Number(p.precio).toFixed(2)} c/u`)
             .join("   ·   ");
         paquetesEl.hidden = paquetes.length === 0;
     }

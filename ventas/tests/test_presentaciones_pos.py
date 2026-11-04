@@ -1,7 +1,10 @@
 """
-Venta con precio por cantidad (Caja, Media docena, Decena) por el endpoint
-real del POS: precio de la BD, piezas al inventario, ticket, regalos y
-reportes que cuentan piezas.
+Venta con precio por cantidad (media docena, decena, caja = precio por pieza
+desde N piezas) por el endpoint real del POS: precio de la BD, piezas al
+inventario, ticket, formato viejo rechazado y reportes.
+
+Producto como el 6036A de producción: menudeo $32, mayoreo $27, media
+docena $25 (desde 6), caja $22 (desde 48).
 """
 import json
 from decimal import Decimal
@@ -9,89 +12,90 @@ from decimal import Decimal
 from django.core.cache import cache
 from django.urls import reverse
 
-from inventario.models import Categoria, Inventario, Presentacion, TipoPresentacion
-from ventas.models import Promocion, Venta, VentaDetalle, piezas_vendidas
+from inventario.models import Inventario, Presentacion, Producto, TipoPresentacion, Ubicacion
+from ventas.models import Venta, VentaDetalle, piezas_vendidas
 from ventas.services.ticket_service import generar_texto_ticket
-from ventas.tests.test_pos_reparto import PosRepartoTestCase
 from ventas.tests.base import VentasBaseTestCase
+from ventas.tests.test_pos_reparto import PosRepartoTestCase
 
 
-class VentaConPresentacionTest(PosRepartoTestCase):
+def serie_6036a(duena):
+    p = Producto.objects.create(nombre="6036A", precio_menudeo=32, precio_mayoreo=27, dueño=duena)
+    media = Presentacion.objects.create(producto=p, tipo=TipoPresentacion.MEDIA_DOCENA, piezas=6,
+                                        precio=Decimal("25"))
+    caja = Presentacion.objects.create(producto=p, tipo=TipoPresentacion.CAJA, piezas=48, precio=Decimal("22"))
+    return p, media, caja
+
+
+class VentaConPrecioPorCantidadTest(PosRepartoTestCase):
 
     def setUp(self):
         super().setUp()
-        self.caja = Presentacion.objects.create(producto=self.prod_rosa, tipo=TipoPresentacion.CAJA,
-                                                piezas=24, precio=Decimal("550"))
+        self.serie, self.media, self.caja = serie_6036a(self.rosa)
 
-    def item_caja(self, precio=550, cantidad=1, presentacion=None):
-        item = self.item(self.prod_rosa, precio, cantidad)
-        item["presentacion_id"] = (presentacion or self.caja).id
+    def renglon(self, cantidad, precio, precio_cantidad=None):
+        item = self.item(self.serie, precio, cantidad)
+        if precio_cantidad is not None:
+            item["precio_por_cantidad_id"] = precio_cantidad.id
         return item
 
-    def test_dos_cajas_descuentan_48_piezas_y_guardan_el_snapshot(self):
-        self.cobrar_ok([self.item_caja(cantidad=2)], efectivo=1100)
+    def test_8_piezas_a_media_docena(self):
+        self.cobrar_ok([self.renglon(8, 25, self.media)], efectivo=200)
 
         detalle = VentaDetalle.objects.get()
-        self.assertEqual((detalle.cantidad, detalle.piezas_por_unidad, detalle.piezas), (2, 24, 48))
-        self.assertEqual(detalle.presentacion_nombre, "Caja de 24")
-        self.assertEqual(detalle.subtotal, Decimal("1100.00"))
-        self.assertEqual(self.salida.call_args.kwargs["cantidad"], 48)
+        self.assertEqual((detalle.cantidad, detalle.piezas_por_unidad, detalle.piezas), (8, 1, 8))
+        self.assertEqual(detalle.presentacion_nombre, "Media docena")
+        self.assertEqual(detalle.subtotal, Decimal("200.00"))
+        self.assertEqual(self.salida.call_args.kwargs["cantidad"], 8)
 
-    def test_pieza_y_caja_del_mismo_producto_en_la_misma_venta(self):
-        self.cobrar_ok([self.item(self.prod_rosa, 30, 3), self.item_caja()], efectivo=640)
-        cantidades = sorted(c.kwargs["cantidad"] for c in self.salida.call_args_list)
-        self.assertEqual(cantidades, [3, 24])
-        self.assertEqual(Venta.objects.get().total, Decimal("640.00"))
+    def test_50_piezas_a_precio_de_caja(self):
+        self.cobrar_ok([self.renglon(50, 22, self.caja)], efectivo=1100)
+        self.assertEqual(Venta.objects.get().total, Decimal("1100.00"))
+        self.assertEqual(self.salida.call_args.kwargs["cantidad"], 50)
 
-    def test_precio_distinto_al_de_la_bd_no_se_cobra(self):
-        resp = self.cobrar([self.item_caja(precio=1)], efectivo=1)
+    def test_precio_alterado_no_se_cobra(self):
+        resp = self.cobrar([self.renglon(8, 1, self.media)], efectivo=8)
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("ahora cuesta $550.00", resp.json()["message"])
+        self.assertIn("ahora es $25.00 por pieza", resp.json()["message"])
         self.assertFalse(Venta.objects.exists())
 
-    def test_presentacion_de_otro_producto_no_se_acepta(self):
+    def test_precio_por_cantidad_de_otro_producto_no_se_acepta(self):
         ajena = Presentacion.objects.create(producto=self.prod_anais, tipo=TipoPresentacion.DECENA,
-                                            piezas=10, precio=Decimal("90"))
-        resp = self.cobrar([self.item_caja(precio=90, presentacion=ajena)], efectivo=90)
+                                            piezas=10, precio=Decimal("9"))
+        resp = self.cobrar([self.renglon(10, 9, ajena)], efectivo=90)
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(Venta.objects.exists())
 
-    def test_presentacion_borrada_no_se_acepta(self):
-        item = self.item_caja()
-        self.caja.delete()
-        resp = self.cobrar([item], efectivo=550)
+    def test_precio_por_cantidad_borrado_no_se_acepta(self):
+        item = self.renglon(8, 25, self.media)
+        self.media.delete()
+        resp = self.cobrar([item], efectivo=200)
         self.assertEqual(resp.status_code, 400)
         self.assertIn("ya no existe", resp.json()["message"])
 
-    def test_ticket_dice_la_caja(self):
-        self.cobrar_ok([self.item_caja()], efectivo=550)
-        texto = generar_texto_ticket(Venta.objects.get())
-        self.assertIn("Caja de 24", texto)
+    def test_formato_viejo_de_cajas_se_rechaza(self):
+        # Una pestaña del POS sin recargar manda "1 caja" con presentacion_id.
+        item = self.item(self.serie, 22, 1)
+        item["presentacion_id"] = self.caja.id
+        resp = self.cobrar([item], efectivo=22)
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Recarga la página", resp.json()["message"])
+        self.assertFalse(Venta.objects.exists())
 
-    def test_la_caja_no_dispara_regalos(self):
-        cat = Categoria.objects.create(nombre="Luces")
-        self.prod_rosa.categoria = cat
-        self.prod_rosa.save(update_fields=["categoria"])
-        promo = Promocion.objects.create(nombre="Regalo luces", tipo_condicion="categoria",
-                                         categoria_disparadora=cat, tipo_resultado="regalo_fijo",
-                                         producto_regalo=self.prod_yareli)
-        regalo = {"producto_id": self.prod_yareli.id, "cantidad": 1, "precio_aplicado": 0,
-                  "es_regalo": True, "promo_id": promo.id, "promo_nombre": promo.nombre}
-        carrito = [self.item_caja(cantidad=3), regalo]
-        from ventas.services.pos_service import POSService
-        reales = [dict(i, cantidad=int(i["cantidad"]), precio_aplicado=float(i["precio_aplicado"])) for i in carrito]
-        POSService._cap_regalos(reales)
-        # Sin disparadores de pieza el tope es el mínimo conservador (1), no las 3 cajas.
-        self.assertEqual(reales[1]["cantidad"], 1)
+    def test_ticket_dice_media_docena_y_mayoreo(self):
+        self.cobrar_ok([self.renglon(8, 25, self.media)], efectivo=200)
+        texto = generar_texto_ticket(Venta.objects.get())
+        self.assertIn("6036A - Media docena x8", texto)
+        self.assertIn("PRECIO MAYOREO APLICADO", texto)
 
     def test_mas_vendidos_cuenta_piezas(self):
-        self.cobrar_ok([self.item(self.prod_rosa, 30, 3), self.item_caja(cantidad=2)], efectivo=1190)
-        total = VentaDetalle.objects.filter(producto=self.prod_rosa).aggregate(n=piezas_vendidas())["n"]
-        self.assertEqual(total, 3 + 48)
+        self.cobrar_ok([self.renglon(8, 25, self.media)], efectivo=200)
+        total = VentaDetalle.objects.filter(producto=self.serie).aggregate(n=piezas_vendidas())["n"]
+        self.assertEqual(total, 8)
 
 
 class InventarioRealTest(VentasBaseTestCase):
-    """Sin mock: la caja sale del inventario real del piso."""
+    """Sin mock: las piezas salen del inventario real del piso."""
 
     def setUp(self):
         cache.clear()
@@ -101,26 +105,24 @@ class InventarioRealTest(VentasBaseTestCase):
         s["sucursal_actual"] = self.sucursal.id
         s["caja_actual"] = self.caja_anais.id
         s.save()
-        from inventario.models import Ubicacion
         Ubicacion.objects.create(nombre="Bodega", direccion="x", sucursal=self.sucursal, tipo="bodega")
-        Inventario.objects.create(producto=self.prod_rosa, ubicacion=self.piso, cantidad_actual=50)
-        self.caja = Presentacion.objects.create(producto=self.prod_rosa, tipo=TipoPresentacion.CAJA,
-                                                piezas=24, precio=Decimal("550"))
+        self.serie, self.media, _ = serie_6036a(self.rosa)
+        Inventario.objects.create(producto=self.serie, ubicacion=self.piso, cantidad_actual=50)
 
     def cobrar(self, cantidad):
-        payload = {"carrito": [{"producto_id": self.prod_rosa.id, "cantidad": cantidad,
-                                "precio_aplicado": 550, "presentacion_id": self.caja.id}],
-                   "pagado_efectivo": 550 * cantidad, "pagado_tarjeta": 0, "descuento_pct": 0}
+        payload = {"carrito": [{"producto_id": self.serie.id, "cantidad": cantidad, "precio_aplicado": 25,
+                                "precio_por_cantidad_id": self.media.id}],
+                   "pagado_efectivo": 25 * cantidad, "pagado_tarjeta": 0, "descuento_pct": 0}
         return self.client.post(reverse("ventas:procesar_venta"), json.dumps(payload),
                                 content_type="application/json")
 
-    def test_dos_cajas_dejan_2_piezas(self):
-        self.assertEqual(self.cobrar(2).status_code, 200)
-        self.assertEqual(Inventario.objects.get(producto=self.prod_rosa).cantidad_actual, 2)
+    def test_8_piezas_dejan_42(self):
+        self.assertEqual(self.cobrar(8).status_code, 200)
+        self.assertEqual(Inventario.objects.get(producto=self.serie).cantidad_actual, 42)
 
-    def test_tres_cajas_no_alcanzan_y_no_se_vende_nada(self):
-        resp = self.cobrar(3)
+    def test_si_no_alcanzan_no_se_vende_nada(self):
+        resp = self.cobrar(60)
         self.assertEqual(resp.status_code, 400)
-        self.assertIn("Bolsa Rosa", resp.json()["message"])
-        self.assertEqual(Inventario.objects.get(producto=self.prod_rosa).cantidad_actual, 50)
+        self.assertIn("6036A", resp.json()["message"])
+        self.assertEqual(Inventario.objects.get(producto=self.serie).cantidad_actual, 50)
         self.assertFalse(Venta.objects.exists())

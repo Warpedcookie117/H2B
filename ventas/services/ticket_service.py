@@ -49,9 +49,11 @@ def _sep_punteado():
 
 
 def _detectar_tipo_precio(item):
-    if not item.producto or item.presentacion_nombre:
-        # Un precio por cantidad (Caja, Media docena…) no es ni menudeo ni mayoreo.
+    if not item.producto:
         return "MEN"
+    if item.presentacion_nombre:
+        # Media docena, decena o caja: precio de mayoreo por cantidad.
+        return "MAY"
     try:
         pu = float(item.precio_unitario)
         if item.producto.precio_mayoreo and abs(pu - float(item.producto.precio_mayoreo)) < 0.01:

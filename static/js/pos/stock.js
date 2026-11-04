@@ -139,12 +139,7 @@ function aplicarCambioProducto(d) {
     // Precios por cantidad: la card y los renglones del carrito toman los nuevos.
     if (Array.isArray(d.presentaciones)) {
         card.dataset.presentaciones = JSON.stringify(d.presentaciones);
-        if (carrito.some(i => i.id === id && !i.es_regalo && !i.es_servicio)) {
-            const quitadas = actualizarPresentaciones(id, d.presentaciones);
-            if (quitadas.length) {
-                document.dispatchEvent(new CustomEvent("pos:presentaciones-quitadas", { detail: { quitadas } }));
-            }
-        }
+        actualizarPresentaciones(id, d.presentaciones);
     }
 
     // Texto visible

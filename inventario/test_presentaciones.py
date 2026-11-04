@@ -1,4 +1,4 @@
-"""Precios por cantidad: reglas del servicio, Lista de precios y permisos."""
+"""Precios por cantidad (por pieza, desde N piezas): reglas, migración, Lista de precios y permisos."""
 import json
 from decimal import Decimal
 
@@ -35,7 +35,7 @@ class LeerFilasTest(TestCase):
     def test_caja_pide_piezas(self):
         with self.assertRaises(ValidationError) as e:
             ps.leer_filas([{"tipo": "caja", "piezas": "", "precio": "550"}])
-        self.assertIn("Caja: escribe cuántas piezas trae.", e.exception.messages)
+        self.assertIn("Caja: escribe desde cuántas piezas aplica.", e.exception.messages)
 
         with self.assertRaises(ValidationError):
             ps.leer_filas([{"tipo": "caja", "piezas": 1, "precio": "550"}])
@@ -65,6 +65,48 @@ class LeerFilasTest(TestCase):
         filas = ps.leer_filas([{"tipo": "caja", "piezas": 24, "precio": "550"},
                                {"tipo": "caja", "piezas": 50, "precio": "1000"}])
         self.assertEqual(len(filas), 2)
+
+
+class RevisarContraMenudeoTest(TestCase):
+    """Es precio de UNA pieza: más caro que el menudeo = se escribió el total."""
+
+    def test_total_de_la_caja_se_detecta(self):
+        filas = ps.leer_filas([{"tipo": "caja", "piezas": 48, "precio": "1632"},
+                               {"tipo": "media_docena", "precio": "37"}])
+        errores = ps.revisar_contra_menudeo(filas, Decimal("50"))
+        self.assertEqual(errores, ["Caja de 48: escribe el precio de UNA pieza. $1632 es más que el menudeo ($50)."])
+
+    def test_precio_por_pieza_pasa(self):
+        filas = ps.leer_filas([{"tipo": "caja", "piezas": 48, "precio": "34"}])
+        self.assertEqual(ps.revisar_contra_menudeo(filas, Decimal("50")), [])
+
+
+class MigracionPrecioPorPiezaTest(TestCase):
+    """inventario/migrations/0020: las cajas cargadas como total pasan a precio por pieza."""
+
+    def test_convierte_solo_lo_que_pasa_del_menudeo(self):
+        from importlib import import_module
+        from django.apps import apps
+        migracion = import_module("inventario.migrations.0020_precio_por_pieza")
+
+        casos = {   # los de producción: (menudeo, tipo, piezas, precio, precio esperado)
+            "5037c":  (50, CAJA, 48, "1632", "34.0"),
+            "6501DK": (30, CAJA, 72, "1512", "21.0"),
+            "8043B":  (135, CAJA, 36, "3420", "95.0"),
+            "6036A":  (32, CAJA, 48, "22", "22.0"),     # ya estaba por pieza
+            "6036V":  (32, MEDIA, 6, "25", "25.0"),     # ya estaba por pieza
+        }
+        creadas = {}
+        for nombre, (men, tipo, piezas, precio, _) in casos.items():
+            prod = Producto.objects.create(nombre=nombre, precio_menudeo=men, precio_mayoreo=men)
+            creadas[nombre] = Presentacion.objects.create(producto=prod, tipo=tipo, piezas=piezas,
+                                                          precio=Decimal(precio))
+
+        migracion.caja_por_pieza(apps, None)
+
+        for nombre, (*_, esperado) in casos.items():
+            creadas[nombre].refresh_from_db()
+            self.assertEqual(creadas[nombre].precio, Decimal(esperado), nombre)
 
 
 class ModeloTest(TestCase):
@@ -131,15 +173,15 @@ class GuardarListaTest(TestCase):
     def setUp(self):
         self.a = Producto.objects.create(nombre="Serie A", precio_mayoreo=25, precio_menudeo=30)
         self.b = Producto.objects.create(nombre="Serie B", precio_mayoreo=25, precio_menudeo=30)
-        ps.guardar_de_producto(self.a, ps.leer_filas([{"tipo": "caja", "piezas": 24, "precio": "550"}]))
+        ps.guardar_de_producto(self.a, ps.leer_filas([{"tipo": "caja", "piezas": 24, "precio": "22"}]))
 
     def test_guarda_todo(self):
         total = ps.guardar_lista([
-            {"producto_id": self.a.id, "originales": [{"tipo": "caja", "piezas": 24, "precio": "550"}],
-             "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "520"}]},
+            {"producto_id": self.a.id, "originales": [{"tipo": "caja", "piezas": 24, "precio": "22"}],
+             "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "21"}]},
             {"producto_id": self.b.id, "originales": [],
-             "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "520"},
-                                {"tipo": "media_docena", "precio": "150"}]},
+             "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "21"},
+                                {"tipo": "media_docena", "precio": "25"}]},
         ])
         self.assertEqual(total, {"productos": 2, "nuevos": 2, "cambiados": 1, "quitados": 0})
         self.assertEqual(self.b.presentaciones.count(), 2)
@@ -148,9 +190,9 @@ class GuardarListaTest(TestCase):
         with self.assertRaises(ps.ListaConErrores) as e:
             ps.guardar_lista([
                 {"producto_id": self.b.id, "originales": [],
-                 "presentaciones": [{"tipo": "decena", "precio": "240"}]},
-                {"producto_id": self.a.id, "originales": [{"tipo": "caja", "piezas": 24, "precio": "550"}],
-                 "presentaciones": [{"tipo": "caja", "piezas": "", "precio": "520"}]},
+                 "presentaciones": [{"tipo": "decena", "precio": "24"}]},
+                {"producto_id": self.a.id, "originales": [{"tipo": "caja", "piezas": 24, "precio": "22"}],
+                 "presentaciones": [{"tipo": "caja", "piezas": "", "precio": "21"}]},
             ])
         self.assertIn(self.a.id, e.exception.errores)
         self.assertFalse(self.b.presentaciones.exists())
@@ -159,10 +201,19 @@ class GuardarListaTest(TestCase):
         with self.assertRaises(ps.ListaConErrores) as e:
             ps.guardar_lista([
                 {"producto_id": self.a.id, "originales": [],   # cuando lo escaneó no tenía
-                 "presentaciones": [{"tipo": "decena", "precio": "240"}]},
+                 "presentaciones": [{"tipo": "decena", "precio": "24"}]},
             ])
         self.assertIn("Alguien más", e.exception.errores[self.a.id][0])
-        self.assertEqual(self.a.presentaciones.get().precio, Decimal("550.0"))
+        self.assertEqual(self.a.presentaciones.get().precio, Decimal("22.0"))
+
+    def test_total_de_caja_en_la_lista_no_se_guarda(self):
+        with self.assertRaises(ps.ListaConErrores) as e:
+            ps.guardar_lista([
+                {"producto_id": self.b.id, "originales": [],
+                 "presentaciones": [{"tipo": "caja", "piezas": 48, "precio": "1056"}]},
+            ])
+        self.assertIn("escribe el precio de UNA pieza", e.exception.errores[self.b.id][0])
+        self.assertFalse(self.b.presentaciones.exists())
 
 
 # Sin manifest: en local nunca se corre collectstatic (lo hace el deploy).
@@ -206,7 +257,7 @@ class VistasTest(TestCase):
         self.assertEqual(datos["productos"][0]["producto_id"], self.producto.id)
 
         respuesta = self.post_lista([{"producto_id": self.producto.id, "originales": [],
-                                      "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "550"}]}])
+                                      "presentaciones": [{"tipo": "caja", "piezas": 24, "precio": "22"}]}])
         self.assertEqual(respuesta.status_code, 200, respuesta.content)
         self.assertEqual(respuesta.json()["resumen"]["nuevos"], 1)
         self.assertEqual(respuesta.json()["productos"][0]["presentaciones"][0]["nombre"], "Caja de 24")
@@ -238,8 +289,8 @@ class VistasTest(TestCase):
             }, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
 
     def test_alta_de_duena_guarda_los_precios_por_cantidad(self):
-        resp = self.alta(self.duena, [{"tipo": "caja", "piezas": 12, "precio": "480"},
-                                      {"tipo": "media_docena", "precio": "240"},
+        resp = self.alta(self.duena, [{"tipo": "caja", "piezas": 12, "precio": "38"},
+                                      {"tipo": "media_docena", "precio": "40"},
                                       {"tipo": "decena", "precio": ""}])
         self.assertTrue(resp.json()["success"], resp.content)
         producto = Producto.objects.get(nombre="Serie LED 300")
@@ -247,13 +298,20 @@ class VistasTest(TestCase):
                          [(CAJA, 12), (MEDIA, 6)])
 
     def test_alta_con_caja_sin_piezas_no_crea_el_producto(self):
-        resp = self.alta(self.duena, [{"tipo": "caja", "piezas": "", "precio": "480"}])
+        resp = self.alta(self.duena, [{"tipo": "caja", "piezas": "", "precio": "38"}])
         self.assertFalse(resp.json()["success"])
-        self.assertIn("Caja: escribe cuántas piezas trae.", resp.json()["errors"])
+        self.assertIn("Caja: escribe desde cuántas piezas aplica.", resp.json()["errors"])
+        self.assertFalse(Producto.objects.filter(nombre="Serie LED 300").exists())
+
+    def test_alta_con_el_total_de_la_caja_no_crea_el_producto(self):
+        resp = self.alta(self.duena, [{"tipo": "caja", "piezas": 12, "precio": "456"}])
+        self.assertFalse(resp.json()["success"])
+        self.assertIn("Caja de 12: escribe el precio de UNA pieza. $456 es más que el menudeo ($45).",
+                      resp.json()["errors"])
         self.assertFalse(Producto.objects.filter(nombre="Serie LED 300").exists())
 
     def test_alta_de_cajera_ignora_los_precios_por_cantidad(self):
-        resp = self.alta(self.cajera, [{"tipo": "caja", "piezas": 12, "precio": "480"}])
+        resp = self.alta(self.cajera, [{"tipo": "caja", "piezas": 12, "precio": "38"}])
         self.assertTrue(resp.json()["success"], resp.content)
         self.assertFalse(Producto.objects.get(nombre="Serie LED 300").presentaciones.exists())
 
@@ -263,7 +321,7 @@ class VistasTest(TestCase):
         self.producto.categoria = Categoria.objects.create(nombre="LUCES", padre=padre)
         self.producto.categoria_padre = padre
         self.producto.save()
-        Presentacion.objects.create(producto=self.producto, tipo=CAJA, piezas=24, precio=550)
+        Presentacion.objects.create(producto=self.producto, tipo=CAJA, piezas=24, precio=22)
         detalle = reverse("inventario:detalle_producto", args=[self.producto.id])
 
         self.client.force_login(self.duena.user)

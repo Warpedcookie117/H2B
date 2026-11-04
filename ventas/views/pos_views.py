@@ -260,8 +260,9 @@ def procesar_venta(request):
                     "nombre_servicio": item.get("nombre_servicio", ""),
                     "promo_id":       item.get("promo_id"),
                     "promo_nombre":   item.get("promo_nombre", ""),
-                    # Precio por cantidad (Caja, Media docena…): sin esto la
-                    # caja se cobraría como 1 pieza.
+                    # Media docena / decena / caja: el servidor revisa su precio.
+                    "precio_por_cantidad_id": item.get("precio_por_cantidad_id"),
+                    # Formato viejo (renglón por cajas): se copia solo para rechazarlo.
                     "presentacion_id": item.get("presentacion_id"),
                 })
             except Exception:

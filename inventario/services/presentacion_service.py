@@ -1,12 +1,14 @@
 """
-Precios por cantidad (Media docena, Decena, Caja) de cada producto.
+Precios por cantidad (Media docena, Decena, Caja) de cada producto: precio
+de UNA pieza que aplica desde cierta cantidad del mismo producto (media
+docena desde 6, decena desde 10, caja desde las piezas que diga).
 
 Aquí viven TODAS las reglas; las usan el alta y el detalle del producto, la
 Lista de precios y el POS. Las vistas solo traducen la petición y llaman a
 estas funciones. Ver el modelo en inventario.models.Presentacion.
 
 Forma de una fila (la manda el navegador y la regresa este servicio):
-    {"tipo": "caja", "piezas": 24, "precio": "550"}
+    {"tipo": "caja", "piezas": 48, "precio": "22"}   # desde 48 piezas, $22 c/u
 Media docena y Decena traen sus piezas fijas: si el navegador manda otras,
 se ignoran.
 
@@ -108,10 +110,10 @@ def leer_filas(filas):
             try:
                 piezas = int(str(fila.get("piezas") or "").strip())
             except ValueError:
-                errores.append("Caja: escribe cuántas piezas trae.")
+                errores.append("Caja: escribe desde cuántas piezas aplica.")
                 continue
             if piezas < PIEZAS_MINIMAS_CAJA:
-                errores.append(f"Caja: tiene que traer {PIEZAS_MINIMAS_CAJA} piezas o más.")
+                errores.append(f"Caja: tiene que ser desde {PIEZAS_MINIMAS_CAJA} piezas o más.")
                 continue
 
         leidas.append(PrecioCantidad(tipo=tipo, piezas=piezas, precio=precio))
@@ -125,6 +127,20 @@ def leer_filas(filas):
     if errores:
         raise ValidationError(list(dict.fromkeys(errores)))
     return leidas
+
+
+def revisar_contra_menudeo(filas, precio_menudeo):
+    """
+    Es precio de UNA pieza: si es más caro que el menudeo, casi seguro se
+    escribió el total de la caja. Regresa los mensajes de error ([] si todo bien).
+    """
+    if precio_menudeo is None:
+        return []
+    return [
+        f"{f.nombre}: escribe el precio de UNA pieza. ${_texto_precio(f.precio)} es más "
+        f"que el menudeo (${_texto_precio(Decimal(precio_menudeo))})."
+        for f in filas if f.precio > Decimal(precio_menudeo)
+    ]
 
 
 # ============================================================
@@ -158,9 +174,9 @@ def ultimo_registrado_por(empleado):
 
 def para_venta(producto_id, presentacion_id):
     """
-    El precio por cantidad con que el POS va a cobrar. Lanza ValueError (el
-    POS lo convierte en un 400 con mensaje) si no es de ese producto o ya
-    no existe.
+    El precio por cantidad (por pieza) con que el POS va a cobrar ese
+    renglón. Lanza ValueError (el POS lo convierte en un 400 con mensaje)
+    si no es de ese producto o ya no existe.
     """
     try:
         return Presentacion.objects.get(pk=int(presentacion_id), producto_id=int(producto_id))
@@ -260,6 +276,10 @@ def guardar_lista(renglones):
             errores[producto_id] = [
                 "Alguien más cambió los precios de este producto. Quítalo de la lista y vuelve a escanearlo."
             ]
+            continue
+        caros = revisar_contra_menudeo(por_producto[producto_id][1], producto.precio_menudeo)
+        if caros:
+            errores[producto_id] = caros
 
     if errores:
         raise ListaConErrores(errores)
