@@ -98,9 +98,14 @@ def generar_texto_ticket(obj):
         lineas.append(_sep())
 
         tipos_precio = set()
+        piezas = 0
 
         for item in venta.detalles.all():
-            es_regalo = (item.atributos_snapshot or {}).get("tipo") == "regalo"
+            tipo_snap = (item.atributos_snapshot or {}).get("tipo")
+            es_regalo = tipo_snap == "regalo"
+            # Servicios y cobro rápido no son piezas.
+            if tipo_snap != "servicio":
+                piezas += item.cantidad
             producto_id = item.producto.id if item.producto else "?"
             nombre = item.nombre_snapshot or (
                 item.producto.nombre if item.producto else "PRODUCTO ELIMINADO"
@@ -135,6 +140,7 @@ def generar_texto_ticket(obj):
             tipos_precio.add(_detectar_tipo_precio(item))
 
         lineas.append(_sep())
+        lineas.append(f"Piezas:    {piezas}")
 
         if cfg.mostrar_tipo_precio:
             if "MAY" in tipos_precio:

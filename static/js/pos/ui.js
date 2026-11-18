@@ -141,6 +141,17 @@ function renderCarritoUI() {
     const highlightId = lastAddedId;
     clearLastAddedId();
 
+    // Franja fija arriba: piezas de la cuenta (servicios y cobro rápido no cuentan).
+    if (carrito.length) {
+        const piezas = carrito
+            .filter(i => !i.es_servicio && !i.es_cobro_rapido)
+            .reduce((s, i) => s + (Number(i.cantidad) || 0), 0);
+        const franja = document.createElement("div");
+        franja.className = "pos-carrito-piezas";
+        franja.textContent = `${piezas} ${piezas === 1 ? "pieza" : "piezas"}`;
+        cont.appendChild(franja);
+    }
+
     for (let index = carrito.length - 1; index >= 0; index--) {
         const item = carrito[index];
         const div = document.createElement("div");

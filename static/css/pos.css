@@ -448,6 +448,24 @@
   }
 }
 
+/* Franja de piezas: se queda pegada arriba al hacer scroll en el carrito */
+.pos-carrito-piezas {
+  position: sticky;
+  top: -0.75rem;
+  z-index: 5;
+  flex-shrink: 0;
+  margin: -0.75rem -0.75rem 0;
+  padding: 0.4rem 0.75rem;
+  background: #d81d3f;
+  border-bottom: 3px solid var(--pos-negro);
+  color: var(--pos-blanco);
+  font-size: 1rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-align: center;
+}
+
 /* ============================
    ITEMS DEL CARRITO
    ============================ */
