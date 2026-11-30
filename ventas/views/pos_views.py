@@ -268,6 +268,15 @@ def procesar_venta(request):
             except Exception:
                 return respond({"status": "error", "message": "Error en item del carrito."}, status=400)
 
+        # 5b) Cambio con ticket (opcional): el ticket paga como si fuera dinero.
+        # Solo dueñas; el saldo lo calcula el servidor (devolucion_service).
+        ticket_cambio = data.get("ticket_cambio") or None
+        if ticket_cambio is not None:
+            if empleado.rol != "dueño":
+                return respond({"status": "error", "message": "Solo una dueña puede hacer cambios."}, status=403)
+            if not isinstance(ticket_cambio, dict):
+                return respond({"status": "error", "message": "Error en el ticket de cambio."}, status=400)
+
         # 6) Crear venta con POSService
         try:
             resultado = POSService.crear_venta(
@@ -279,6 +288,7 @@ def procesar_venta(request):
                 pagado_tarjeta=float(pagado_tarjeta),
                 descuento_pct=int(descuento_pct or 0),
                 clip_empleado_id=clip_empleado_id,
+                ticket_cambio=ticket_cambio,
             )
 
             venta = resultado["venta"]
@@ -307,6 +317,9 @@ def procesar_venta(request):
             try:
                 ids = {int(i["producto_id"]) for i in carrito_real
                        if not i["es_servicio"] and i["producto_id"]}
+                if ticket_cambio is not None:
+                    # Lo que regresó también cambió de stock.
+                    ids |= _productos_que_regresaron(venta)
                 stock = _stock_por_producto(sucursal_id, ids)
                 if stock is not None:
                     stock = {str(pid): s for pid, s in stock.items()}
@@ -332,6 +345,9 @@ def procesar_venta(request):
                 payload["reparto_efectivo"] = reparto
             if stock is not None:
                 payload["stock"] = stock
+            if ticket_cambio is not None:
+                # Piezas de productos borrados que fueron a "Por revisar".
+                payload["por_revisar"] = resultado["por_revisar"]
             return respond(payload)
 
         except ValueError as e:
@@ -341,6 +357,177 @@ def procesar_venta(request):
             logger.error("Error en POSService.crear_venta: %s", e, exc_info=True)
             return respond({"status": "error", "message": "Error al procesar la venta."}, status=400)
 
+    finally:
+        cache.delete(lock_key)
+
+
+# ============================================================
+# Cambios con ticket y devolver dinero (solo dueñas)
+# ============================================================
+
+MSG_SOLO_DUENA = "Solo una dueña puede hacer cambios."
+
+
+def _es_duena(request):
+    empleado = getattr(request.user, "empleado", None)
+    return empleado is not None and empleado.rol == "dueño"
+
+
+def _errores(mensaje, status=400):
+    return JsonResponse({"success": False, "errors": [mensaje]}, status=status)
+
+
+def _productos_que_regresaron(venta):
+    return {pid for pid in venta.detalles.filter(devuelve__isnull=False, producto__isnull=False)
+            .values_list("producto_id", flat=True)}
+
+
+@login_required
+def ticket_para_devolver(request, venta_id):
+    """Renglones del ticket con lo que queda por regresar (modal "Paga con ticket" / "Devolver dinero")."""
+    if not _es_duena(request):
+        return _errores(MSG_SOLO_DUENA, status=403)
+    from ventas.services import devolucion_service
+    try:
+        datos = devolucion_service.consultar_ticket(venta_id)
+    except devolucion_service.TicketNoEncontrado as e:
+        return _errores(str(e), status=404)
+    return JsonResponse({"success": True, **datos})
+
+
+@login_required
+@require_POST
+def ticket_credito(request, venta_id):
+    """Cuánto vale lo que regresa (solo calcula, no guarda nada)."""
+    if not _es_duena(request):
+        return _errores(MSG_SOLO_DUENA, status=403)
+    from ventas.services import devolucion_service
+    try:
+        data = json.loads(request.body)
+        renglones = data.get("renglones") if isinstance(data, dict) else None
+    except Exception:
+        return _errores("JSON inválido.")
+    try:
+        calculo = devolucion_service.calcular_credito(venta_id, renglones)
+    except devolucion_service.TicketNoEncontrado as e:
+        return _errores(str(e), status=404)
+    except ValueError as e:
+        return _errores(str(e))
+    return JsonResponse({"success": True, "credito": float(calculo["credito"]),
+                         "renglones": calculo["renglones"]})
+
+
+@login_required
+@require_POST
+def devolver_dinero(request):
+    """
+    Devolver dinero de un ticket (caso raro: se cobró de más). Misma
+    respuesta que procesar_venta (el POS enseña el mismo modal) + "por_revisar".
+    Los errores traen las dos formas: status/message y success/errors.
+    """
+    empleado = request.user.empleado
+
+    def error(mensaje, status=400):
+        return {"status": "error", "message": mensaje, "success": False, "errors": [mensaje]}, status
+
+    if empleado.rol != "dueño":
+        payload, status = error(MSG_SOLO_DUENA, 403)
+        return JsonResponse(payload, status=status)
+
+    try:
+        data = json.loads(request.body)
+        if not isinstance(data, dict):
+            raise ValueError
+    except Exception:
+        payload, status = error("JSON inválido.")
+        return JsonResponse(payload, status=status)
+
+    idem_key = data.get("idempotency_key")
+    idem_obj = None
+    if idem_key:
+        idem_obj, cached = IdempotencyKey.claim(idem_key, "devolucion", empleado)
+        if cached is not None:
+            status = cached.pop("__status", 200)
+            return JsonResponse(cached, status=status)
+
+    def respond(payload, status=200):
+        if idem_obj:
+            if payload.get("status") == "ok":
+                idem_obj.commit(payload, status_code=status)
+            else:
+                idem_obj.release()
+        return JsonResponse(payload, status=status)
+
+    # Mismo candado que procesar_venta: una operación de caja a la vez.
+    lock_key = f"pos_lock_{empleado.id}"
+    if cache.get(lock_key):
+        return respond(*error("Venta en proceso, espera un momento.", 409))
+    cache.set(lock_key, True, timeout=15)
+
+    try:
+        sucursal_id = request.session.get("sucursal_actual")
+        caja_id = request.session.get("caja_actual")
+        if not sucursal_id or not caja_id:
+            return respond(*error("Debes autenticarte en una caja."))
+        sucursal = Sucursal.objects.filter(id=sucursal_id).first()
+        if sucursal is None:
+            return respond(*error("Sucursal inválida."))
+        if not Caja.objects.filter(id=caja_id, sucursal_id=sucursal_id).exists():
+            return respond(*error("Caja no válida para esta sucursal.", 403))
+
+        from ventas.services import devolucion_service
+        try:
+            resultado = devolucion_service.devolver_dinero(
+                empleado, sucursal, caja_id, data.get("venta_id"), data.get("renglones"),
+            )
+        except devolucion_service.TicketNoEncontrado as e:
+            return respond(*error(str(e), 404))
+        except ValueError as e:
+            return respond(*error(str(e)))
+        except Exception as e:
+            logger.error("Error en devolver_dinero: %s", e, exc_info=True)
+            return respond(*error("No se pudo devolver el dinero."))
+
+        venta = resultado["venta"]
+        # Opcionales como en procesar_venta: si fallan, la devolución ya quedó.
+        reparto = None
+        try:
+            from ventas.services.reparto import reparto_efectivo_venta
+            reparto = reparto_efectivo_venta(venta.pk)
+            json.dumps(reparto, allow_nan=False)
+        except Exception:
+            logger.exception("reparto_efectivo_venta falló venta=%s", venta.pk)
+            reparto = None
+        stock = None
+        try:
+            stock = _stock_por_producto(sucursal_id, _productos_que_regresaron(venta))
+            if stock is not None:
+                stock = {str(pid): s for pid, s in stock.items()}
+        except Exception:
+            logger.exception("stock tras la devolución falló venta=%s", venta.pk)
+            stock = None
+
+        payload = {
+            "status": "ok",
+            "success": True,
+            "venta_id": venta.id,
+            "total_venta": float(venta.total),
+            "pagado_efectivo": 0.0,
+            "pagado_tarjeta": 0.0,
+            "cambio": float(venta.cambio),
+            "impresion_ok": False,
+            "descuento": 0.0,
+            "url_html": reverse("ventas:ticket_venta", args=[venta.id]),
+            "url_pdf": reverse("ventas:ticket_venta_pdf", args=[venta.id]),
+            "url_termico": reverse("ventas:ticket_venta_termico", args=[venta.id]),
+            "ticket_texto": resultado["ticket_texto"],
+            "por_revisar": resultado["por_revisar"],
+        }
+        if reparto is not None:
+            payload["reparto_efectivo"] = reparto
+        if stock is not None:
+            payload["stock"] = stock
+        return respond(payload)
     finally:
         cache.delete(lock_key)
 

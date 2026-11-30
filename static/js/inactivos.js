@@ -207,3 +207,98 @@ async function confirmarEliminarDefinitivo() {
 
     mostrarMensaje(result.mensaje);
 }
+
+
+/* ============================================================
+   PESTAÑAS — Desactivados / Por revisar (se recuerda en ?tab=)
+   ============================================================ */
+
+function activarTabInactivos(tab) {
+    document.querySelectorAll(".tab-inactivos").forEach(btn => {
+        const activa = btn.dataset.tab === tab;
+        btn.setAttribute("aria-selected", activa ? "true" : "false");
+        btn.classList.toggle("bg-black", activa);
+        btn.classList.toggle("text-white", activa);
+        btn.classList.toggle("bg-white", !activa);
+        btn.classList.toggle("text-black", !activa);
+    });
+
+    const panelDesactivados = document.getElementById("panel-desactivados");
+    const panelRevisar = document.getElementById("panel-revisar");
+    if (panelDesactivados) panelDesactivados.classList.toggle("hidden", tab !== "desactivados");
+    if (panelRevisar) panelRevisar.classList.toggle("hidden", tab !== "revisar");
+
+    const url = new URL(window.location.href);
+    if (tab === "revisar") url.searchParams.set("tab", "revisar");
+    else url.searchParams.delete("tab");
+    history.replaceState(null, "", url);
+}
+
+document.querySelectorAll(".tab-inactivos").forEach(btn => {
+    btn.addEventListener("click", () => activarTabInactivos(btn.dataset.tab));
+});
+
+
+/* ============================================================
+   POR REVISAR — Ya lo registré / Descartar
+   ============================================================ */
+
+async function resolverPiezaRevisar(btn) {
+    const piezaId = btn.dataset.pieza;
+    const estado = btn.dataset.estado;
+
+    if (estado === "descartado" && !confirm("¿Descartar esta pieza? Ya no saldrá en la lista.")) {
+        return;
+    }
+
+    const card = document.getElementById(`card_revisar_${piezaId}`);
+    const botones = card ? card.querySelectorAll(".btn-resolver-pieza") : [];
+    botones.forEach(b => b.disabled = true);
+
+    let result;
+    try {
+        const resp = await fetch(`/inventario/api/pieza-por-revisar/${piezaId}/resolver/`, {
+            method: "POST",
+            headers: {
+                "X-CSRFToken": getCSRFToken(),
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ estado })
+        });
+        result = await resp.json();
+    } catch (e) {
+        result = { success: false, errors: "No se pudo guardar. Revisa la conexión." };
+    }
+
+    if (!result.success) {
+        botones.forEach(b => b.disabled = false);
+        mostrarError(result.errors || "No se pudo guardar.");
+        return;
+    }
+
+    if (card) {
+        card.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+        card.style.opacity = "0";
+        card.style.transform = "translateY(5px) scale(0.95)";
+        setTimeout(() => {
+            card.remove();
+            const grid = document.getElementById("gridRevisar");
+            const vacio = document.getElementById("vacioRevisar");
+            if (grid && vacio && !grid.querySelector(".card-revisar")) {
+                vacio.classList.remove("hidden");
+            }
+        }, 250);
+    }
+
+    const contador = document.getElementById("contadorRevisar");
+    if (contador) {
+        const n = Math.max(0, (parseInt(contador.textContent, 10) || 0) - 1);
+        contador.textContent = String(n);
+    }
+
+    mostrarMensaje(result.mensaje);
+}
+
+document.querySelectorAll(".btn-resolver-pieza").forEach(btn => {
+    btn.addEventListener("click", () => resolverPiezaRevisar(btn));
+});

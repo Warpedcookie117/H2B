@@ -32,6 +32,9 @@ from inventario.models import ValorAtributo, Atributo, Categoria
 from ventas.models import IdempotencyKey
 import re
 from django.views.decorators.http import require_POST
+from django.db import transaction
+from django.utils import timezone
+from inventario.models import PiezaPorRevisar
 
 
 
@@ -1316,11 +1319,62 @@ def productos_inactivos(request):
     paginator = Paginator(productos, 20)
     page_obj  = paginator.get_page(request.GET.get("page", 1))
 
+    # Pestaña "Por revisar": piezas que regresaron de productos ya borrados.
+    piezas_revisar = list(
+        PiezaPorRevisar.objects
+        .filter(estado="pendiente")
+        .select_related("ubicacion", "ubicacion__sucursal")
+        .order_by("-creada")
+    )
+    for pieza in piezas_revisar:
+        attrs = pieza.atributos if isinstance(pieza.atributos, dict) else {}
+        pieza.chips = [f"{k}: {v}" for k, v in attrs.items()]
+
     return render(request, "inventario/productos_inactivos.html", {
         "productos":  page_obj,
         "page_obj":   page_obj,
         "ubicaciones": ubicaciones,
+        "piezas_revisar": piezas_revisar,
+        "total_revisar": len(piezas_revisar),
+        "tab_activa": "revisar" if request.GET.get("tab") == "revisar" else "desactivados",
+        "es_dueno": empleado.rol == "dueño",
     })
+
+
+# ============================================================
+# RESOLVER PIEZA POR REVISAR (ya registrada / descartada)
+# ============================================================
+
+@login_required
+@require_POST
+def resolver_pieza_revisar(request, pieza_id):
+    empleado = request.user.empleado
+
+    if empleado.rol != "dueño":
+        return JsonResponse({"success": False, "errors": "Sin permiso."}, status=403)
+
+    try:
+        data = json.loads(request.body)
+        estado = data.get("estado")
+    except Exception:
+        return JsonResponse({"success": False, "errors": "JSON inválido."}, status=400)
+
+    if estado not in ("registrado", "descartado"):
+        return JsonResponse({"success": False, "errors": "Acción no válida."}, status=400)
+
+    with transaction.atomic():
+        pieza = get_object_or_404(PiezaPorRevisar.objects.select_for_update(), id=pieza_id)
+
+        if pieza.estado != "pendiente":
+            return JsonResponse({"success": False, "errors": "Esta pieza ya se revisó."}, status=400)
+
+        pieza.estado = estado
+        pieza.resuelta_por = empleado
+        pieza.resuelta_en = timezone.now()
+        pieza.save(update_fields=["estado", "resuelta_por", "resuelta_en"])
+
+    mensaje = "Listo, quedó como registrada." if estado == "registrado" else "Listo, pieza descartada."
+    return JsonResponse({"success": True, "mensaje": mensaje})
  
 # ============================================================
 # REACTIVAR PRODUCTO

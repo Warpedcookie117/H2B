@@ -72,6 +72,8 @@ def dashboard_socio(request):
             )
             .values(nombre=F("producto__nombre"))
             .annotate(cantidad=piezas_vendidas())
+            # Las devoluciones restan; lo que quedó en 0 o menos no se vendió.
+            .filter(cantidad__gt=0)
             .order_by("-cantidad")
         )
  
@@ -127,6 +129,7 @@ def _mas_vendidos_dueno(empleado, filtro_fecha):
         .exclude(producto__codigo_barras="")
         .values(nombre=F("producto__nombre"))
         .annotate(cantidad=piezas_vendidas())
+        .filter(cantidad__gt=0)   # las devoluciones restan
     )
 
     sin_codigo = (
@@ -148,9 +151,9 @@ def _mas_vendidos_dueno(empleado, filtro_fecha):
     )
 
     resultado = list(productos)
-    if sin_codigo:
+    if sin_codigo > 0:
         resultado.append({"nombre": "Productos sin código", "cantidad": sin_codigo})
-    if servicios:
+    if servicios > 0:
         resultado.append({"nombre": "Servicios", "cantidad": servicios})
     resultado.sort(key=lambda x: -x["cantidad"])
     return resultado[:10]
@@ -200,6 +203,7 @@ def _mas_vendidos_filtrado(empleado, desde, hasta, filtros, solo_mios=True, limi
         detalles
         .values(nombre=F("producto__nombre"))
         .annotate(cantidad=piezas_vendidas(), ingreso=Sum("subtotal"))
+        .filter(cantidad__gt=0)   # las devoluciones restan
         .order_by("-cantidad")[:limite]
     )
 
@@ -316,6 +320,7 @@ def dashboard_dueno(request):
         .filter(venta__fecha__date=hoy)
         .values(nombre=Coalesce("nombre_snapshot", "producto__nombre", Value("Producto eliminado")))
         .annotate(cantidad=piezas_vendidas())
+        .filter(cantidad__gt=0)   # las devoluciones restan
         .order_by("-cantidad")[:10]
     )
 

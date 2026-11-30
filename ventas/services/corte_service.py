@@ -85,7 +85,9 @@ def _ventas_dueno_por_caja(empleado, fecha):
         Venta.objects
         .filter(fecha__date=fecha, caja__isnull=False)
         .filter(Q(detalles__producto__dueño=empleado)
-                | Q(caja__sucursal__dueño_servicios=empleado, detalles__atributos_snapshot__tipo="servicio"))
+                | Q(caja__sucursal__dueño_servicios=empleado, detalles__atributos_snapshot__tipo="servicio")
+                # Cambio sin dueña con caja: lo pone la cajita de la responsable (reparto._reparto_cambio).
+                | Q(caja__sucursal__dueño_servicios=empleado, ticket_cambio__isnull=False))
         .distinct()
     )
     sin_registro = CONCEPTO_SIN_REGISTRO.casefold()

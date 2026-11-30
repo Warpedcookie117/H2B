@@ -3,6 +3,7 @@
 import { carrito, totalConDescuento, descuentoPct, formatearMoneda } from "./core.js";
 import { getCookie } from "./core.js";
 import { limpiarCarrito } from "./carrito.js";
+import { mensajeDeError } from "./devolucion.js";
 
 console.log("[POS:pago] Módulo cargado");
 
@@ -27,6 +28,53 @@ function nuevoIdempotencyKey() {
 function obtenerIdempotencyKey() {
     if (!_idempotencyKey) nuevoIdempotencyKey();
     return _idempotencyKey;
+}
+
+// ============================================================
+// 0. Ticket de cambio (solo la dueña): el saldo a favor de un ticket paga
+//    como si fuera dinero. {venta_id, renglones:[{detalle_id, cantidad}], credito}
+//    El crédito lo calculó el servidor (/credito/). Uno solo por venta.
+// ============================================================
+
+let _ticketCambio = null;
+
+const _centavos = (n) => Math.round(n * 100) / 100;
+
+export function ticketCambio() {
+    return _ticketCambio;
+}
+
+export function setTicketCambio({ venta_id, renglones, credito }) {
+    _ticketCambio = {
+        venta_id,
+        renglones: renglones.map(r => ({ detalle_id: r.detalle_id, cantidad: r.cantidad })),
+        credito: Math.max(0, Number(credito) || 0),
+    };
+    console.log("[POS:pago] ticket de cambio aplicado:", _ticketCambio);
+}
+
+export function limpiarTicketCambio() {
+    if (!_ticketCambio) return;
+    console.log(`[POS:pago] ticket de cambio quitado (${_ticketCambio.venta_id})`);
+    _ticketCambio = null;
+}
+
+// Lo que falta cobrar en efectivo/tarjeta. Sin ticket: el total de siempre.
+export function porCobrar() {
+    const total = totalConDescuento();
+    if (!_ticketCambio) return total;
+    return Math.max(0, _centavos(total - _ticketCambio.credito));
+}
+
+// ¿El ticket ya paga todo? (no se cobra nada)
+export function ticketCubreTodo() {
+    return Boolean(_ticketCambio) && porCobrar() <= 0;
+}
+
+// Lo que el ticket vale de más que lo nuevo (se le devuelve al cliente)
+export function sobranteTicket() {
+    if (!_ticketCambio) return 0;
+    return Math.max(0, _centavos(_ticketCambio.credito - totalConDescuento()));
 }
 
 export let onPagoError = () => {};
@@ -75,13 +123,14 @@ export function validarStock() {
 // Valida los montos en sí (sin importar si ya alcanzan para cubrir el total).
 // Se usa tanto en vivo, mientras el cajero escribe, como al confirmar.
 export function validarMontosPago(efectivo, tarjeta) {
-    const total = totalConDescuento();
+    const total = porCobrar();
 
     // La tarjeta nunca da cambio: no puede cobrar más que el total de la cuenta.
     // Esto atrapa el típico error de captura (ej. 20,000 en vez de 2,000).
     if (tarjeta > total) {
         console.warn(`[POS:pago] validarMontosPago FALLÓ — tarjeta ($${tarjeta.toFixed(2)}) mayor al total ($${total.toFixed(2)})`);
-        return `¿Seguro? Pusiste $${formatearMoneda(tarjeta)} en tarjeta y la cuenta es de $${formatearMoneda(total)} — checa que no se te haya ido un cero de más.`;
+        const cuenta = _ticketCambio ? "lo que falta es" : "la cuenta es";
+        return `¿Seguro? Pusiste $${formatearMoneda(tarjeta)} en tarjeta y ${cuenta} de $${formatearMoneda(total)} — checa que no se te haya ido un cero de más.`;
     }
 
     // Si lo que falta cubrir en efectivo es menor al billete más grande,
@@ -96,7 +145,14 @@ export function validarMontosPago(efectivo, tarjeta) {
 }
 
 export function validarPago(efectivo, tarjeta) {
-    const total = totalConDescuento();
+    // El ticket paga todo: no se cobra nada
+    if (ticketCubreTodo()) {
+        if (efectivo > 0 || tarjeta > 0) return "El ticket ya paga todo. Deja efectivo y tarjeta en 0.";
+        console.log("[POS:pago] validarPago OK ✓ (lo paga el ticket)");
+        return null;
+    }
+
+    const total = porCobrar();
     const recibido = efectivo + tarjeta;
     console.log(`[POS:pago] validarPago → efectivo=${efectivo} tarjeta=${tarjeta} total=${total.toFixed(2)} recibido=${recibido.toFixed(2)}`);
 
@@ -184,6 +240,12 @@ export async function procesarPago(efectivo, tarjeta, clipEmpleadoId = null) {
         clip_empleado_id: clipEmpleadoId,
         idempotency_key: obtenerIdempotencyKey(),
     };
+    if (_ticketCambio) {
+        payload.ticket_cambio = {
+            venta_id:  _ticketCambio.venta_id,
+            renglones: _ticketCambio.renglones,
+        };
+    }
 
     console.log("[POS:pago] payload a enviar:", payload);
     console.log("[POS:pago] idempotency_key:", payload.idempotency_key);
@@ -210,6 +272,7 @@ export async function procesarPago(efectivo, tarjeta, clipEmpleadoId = null) {
         if (data.status === "ok") {
             console.log(`[POS:pago] ✅ VENTA EXITOSA — venta_id=${data.venta_id} total=${data.total_venta} cambio=${data.cambio}`);
             limpiarCarrito();
+            limpiarTicketCambio();
             // Venta confirmada — generar nuevo UUID para la siguiente venta.
             // Importante: regenerar SOLO en éxito; si hubo error queremos que
             // el reintento use el mismo UUID (idempotente).
@@ -226,5 +289,53 @@ export async function procesarPago(efectivo, tarjeta, clipEmpleadoId = null) {
         console.error("[POS:pago] ERROR DE RED:", e);
         onPagoError("Error de conexión con el servidor");
         return { status: "error", message: "Error de conexión con el servidor" };
+    }
+}
+
+
+// ============================================================
+// 4. Devolver dinero (solo la dueña, menú ¿Estresao?)
+// ============================================================
+
+// Mismo cuidado que la venta: una llave por cada vez que se abre "Devolver
+// dinero". Doble toque o reintento de red usan la misma, así el servidor no
+// devuelve dos veces.
+let _idemDevolucion = null;
+
+export function nuevaClaveDevolucion() {
+    _idemDevolucion = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    return _idemDevolucion;
+}
+
+// → {ok: true, data} (misma forma que procesar_venta) o {ok: false, error}
+export async function procesarDevolucion(ventaId, renglones) {
+    if (!_idemDevolucion) nuevaClaveDevolucion();
+    const url = document.getElementById("modal-devolucion")?.dataset.urlDevolver;
+    if (!url) return { ok: false, error: "Esto solo lo puede hacer la dueña." };
+
+    const payload = { venta_id: ventaId, renglones, idempotency_key: _idemDevolucion };
+    console.log("[POS:pago] devolver dinero → payload:", payload);
+
+    try {
+        const resp = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRFToken": getCookie("csrftoken")
+            },
+            body: JSON.stringify(payload)
+        });
+        let data = null;
+        try { data = await resp.json(); } catch { /* respuesta sin JSON */ }
+        console.log(`[POS:pago] devolver dinero ← HTTP ${resp.status}`, data);
+
+        const ok = resp.ok && (String(data?.status).toLowerCase() === "ok" || data?.success === true);
+        if (!ok) return { ok: false, error: mensajeDeError(data, resp.status) };
+
+        _idemDevolucion = null;   // la próxima devolución lleva llave nueva
+        return { ok: true, data };
+    } catch (e) {
+        console.error("[POS:pago] devolver dinero — ERROR DE RED:", e);
+        return { ok: false, error: "No hay conexión con el servidor. Intenta otra vez." };
     }
 }

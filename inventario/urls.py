@@ -17,6 +17,7 @@ from .views.productos import (
     productos_inactivos,
     reactivar_producto,
     eliminar_producto_definitivo,
+    resolver_pieza_revisar,
     api_stock_global,
 )
 
@@ -108,6 +109,7 @@ urlpatterns = [
     path("productos-inactivos/", productos_inactivos, name="productos_inactivos"),
     path("api/producto/<int:producto_id>/reactivar/", reactivar_producto, name="reactivar_producto"),
     path("api/producto/<int:producto_id>/eliminar-definitivo/", eliminar_producto_definitivo, name="eliminar_producto_definitivo"),
+    path("api/pieza-por-revisar/<int:pieza_id>/resolver/", resolver_pieza_revisar, name="resolver_pieza_revisar"),
         
     
     # ============================

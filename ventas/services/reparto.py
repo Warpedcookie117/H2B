@@ -67,8 +67,15 @@ def _centavos(valor):
 # ---------------------------------------------------------------------------
 
 def efectivo_neto(venta):
-    """Efectivo que realmente se quedó en la caja: lo recibido menos el cambio."""
-    return max(CERO, _dec(venta.pagado_efectivo) - _dec(venta.cambio))
+    """
+    Efectivo que realmente se quedó en la caja: lo recibido menos el cambio.
+    En un cambio con ticket donde sobra (total < 0) salió dinero al cliente:
+    ahí es negativo y no se recorta.
+    """
+    neto = _dec(venta.pagado_efectivo) - _dec(venta.cambio)
+    if _dec(venta.total) < 0:
+        return neto
+    return max(CERO, neto)
 
 
 def totales_caja(ventas_qs):
@@ -256,21 +263,35 @@ def _reparto(venta):
     clip_service) o, si la venta no lo guardó, la que más vendió en la cuenta.
     """
     subgrupos = {}
+    # Renglones de devolución (cambio con ticket): aparte, con su total exacto.
+    devueltos = {}
+    hay_devolucion = False
     empleados = {}
     for item in venta.detalles.all():
+        es_dev = item.devuelve_id is not None
+        hay_devolucion = hay_devolucion or es_dev
         r = _clasificar(item, venta)
         if r is None:
             continue
         grupo, emp, concepto = r
         if emp is not None:
             empleados[emp.id] = emp
-        fila = subgrupos.get((grupo.clave, grupo.tipo, concepto))
+        destino = devueltos if es_dev else subgrupos
+        fila = destino.get((grupo.clave, grupo.tipo, concepto))
         if fila is None:
-            fila = subgrupos[(grupo.clave, grupo.tipo, concepto)] = {
+            fila = destino[(grupo.clave, grupo.tipo, concepto)] = {
                 "grupo": grupo, "concepto": concepto, "cantidad": 0, "base": CERO,
             }
+            if es_dev:
+                fila["total"] = CERO
         fila["cantidad"] += item.cantidad
-        fila["base"] += _dec(item.subtotal)
+        if es_dev:
+            fila["total"] += _dec(item.subtotal)
+        else:
+            fila["base"] += _dec(item.subtotal)
+
+    if hay_devolucion:
+        return _reparto_cambio(venta, list(subgrupos.values()), list(devueltos.values()), empleados)
 
     total = _dec(venta.total)
     neto = efectivo_neto(venta)
@@ -317,6 +338,118 @@ def _reparto(venta):
         # < 0: debe (su Clip recibió más de lo suyo). Σ saldos == 0 si la venta cuadra.
         fila["saldo"] = fila["total"] - fila["efectivo"] - fila["tarjeta"]
     return filas, empleados, receptora
+
+
+def _reparto_cambio(venta, positivas, devueltas, empleados):
+    """
+    _reparto de una venta con renglones de devolución (cambio con ticket o
+    devolver dinero). Cada fila de devolución lleva total = Σ de sus
+    subtotales EXACTO (negativo, base 0: no cuenta para elegir receptora);
+    lo demás (venta.total - Σ devoluciones = lo nuevo ya con descuento) se
+    reparte entre las filas positivas por base, igual que una venta normal.
+    Las filas llevan además "devolucion" (bool). Ver _repartir_fisico_cambio.
+    """
+    total = _dec(venta.total)
+    neto = efectivo_neto(venta)
+    tarjeta = _dec(venta.pagado_tarjeta)
+    for f in positivas:
+        f["devolucion"] = False
+    for f in devueltas:
+        f["devolucion"] = True
+
+    resto = total - sum((f["total"] for f in devueltas), CERO)
+    w = sum((f["base"] for f in positivas), CERO)
+    if w <= 0:
+        for f in positivas:
+            f["total"] = CERO
+        if resto != 0:
+            # Dinero sin renglones que lo expliquen: no se pierde, se reporta.
+            positivas.append({"grupo": GRUPO_SIN_ASIGNAR, "concepto": None, "cantidad": 0,
+                              "base": CERO, "total": resto, "devolucion": False})
+
+    def fila_en_cero(emp):
+        # Quien no vendió nada en la cuenta pero recibe el dinero (como el
+        # renglón en $0 de quien solo prestó su Clip en _reparto).
+        empleados[emp.id] = emp
+        return {"grupo": Grupo(("empleado", emp.id), nombre_de(emp), emp.id, "producto"),
+                "concepto": None, "cantidad": 0, "base": CERO, "total": CERO, "devolucion": False}
+
+    clip_id = getattr(venta, "clip_de_id", None)
+    if clip_id is not None and clip_id not in empleados:
+        positivas.append(fila_en_cero(venta.clip_de))
+
+    filas = positivas + devueltas
+    responsable = venta.caja.sucursal.dueño_servicios if venta.caja is not None else None
+    if not _bases_por_cajon(filas) and responsable is not None:
+        # Nadie con caja (p. ej. regresan un producto borrado sin dueña): lo
+        # paga la cajita de la responsable de servicios, la del fondo.
+        filas.append(fila_en_cero(responsable))
+
+    bases_cajon = _bases_por_cajon(filas)
+    filas.sort(key=lambda f: _clave_fila(f, bases_cajon, empleados))
+    if w > 0:
+        idx = [i for i, f in enumerate(filas) if not f["devolucion"]]
+        for i, t in zip(idx, _repartir(resto, [_centavos(filas[i]["base"]) for i in idx])):
+            filas[i]["total"] = t
+
+    receptora = None
+    if bases_cajon:
+        receptora = clip_id if clip_id is not None else _orden_receptora(filas, empleados)[0]
+    _repartir_fisico_cambio(filas, receptora, neto, tarjeta)
+
+    for fila in filas:
+        fila["saldo"] = fila["total"] - fila["efectivo"] - fila["tarjeta"]
+    return filas, empleados, receptora
+
+
+def _repartir_fisico_cambio(filas, receptora, neto, tarjeta):
+    """
+    Dónde queda el dinero de una venta con devoluciones (pago en seco):
+      - La tarjeta va al Clip de la receptora (sus filas de lo nuevo).
+      - Cada otra dueña termina con su total en efectivo: si le regresaron
+        piezas, negativo (ella pone ese dinero).
+      - Filas especiales (sin dueña): lo nuevo queda en su efectivo como en
+        una venta normal; lo que se les regresa lo paga la caja de la
+        receptora (su efectivo queda en 0 y la fila en saldo negativo).
+      - La receptora se queda con lo que sobra (puede ser negativo).
+    Sin receptora (nadie con caja ni responsable de servicios): cada fila
+    con su total. Σ efectivo == neto y Σ tarjeta == tarjeta, exactos.
+    """
+    for f in filas:
+        f["tarjeta"] = CERO
+        f["efectivo"] = CERO
+    de_r = [i for i, f in enumerate(filas) if receptora is not None and f["grupo"].cajon_id == receptora]
+    otras = [i for i in range(len(filas)) if i not in de_r]
+    nuevas_r = [i for i in de_r if not filas[i]["devolucion"]]
+    # Especiales a las que se les regresa dinero: lo pone la receptora.
+    paga_r = [i for i in otras
+              if receptora is not None and filas[i]["grupo"].cajon_id is None and filas[i]["total"] < 0]
+
+    cobran = nuevas_r if receptora is not None else [i for i in otras if not filas[i]["devolucion"]]
+    if tarjeta and not cobran:
+        cobran = (de_r or list(range(len(filas))))[:1]
+    if tarjeta and cobran:
+        for i, c in zip(cobran, _repartir(tarjeta, _pesos(filas, cobran))):
+            filas[i]["tarjeta"] = c
+
+    for i in otras:
+        if i not in paga_r:
+            filas[i]["efectivo"] = filas[i]["total"] - filas[i]["tarjeta"]
+    for i in de_r:
+        if filas[i]["devolucion"]:
+            filas[i]["efectivo"] = filas[i]["total"]
+
+    queda = neto - sum((f["efectivo"] for f in filas), CERO)
+    if nuevas_r:
+        for i, e in zip(nuevas_r, _repartir(queda, _pesos(filas, nuevas_r))):
+            filas[i]["efectivo"] = e
+        if not paga_r and neto + tarjeta == sum((f["total"] for f in filas), CERO):
+            # Venta que cuadra: cada fila de lo nuevo de la receptora se
+            # completa con tarjeta (como en _repartir_fisico).
+            for i in nuevas_r:
+                filas[i]["tarjeta"] = filas[i]["total"] - filas[i]["efectivo"]
+    elif filas:
+        filas[(de_r or [0])[0]]["efectivo"] += queda
 
 
 def _como_pago(monto, pago_cent):
@@ -646,6 +779,9 @@ def reparto_efectivo_venta(venta_id):
     por_especial = [{"empleado_id": None, "nombre": n, "total": float(e["total"])}
                     for n, e in especiales.items()]
 
+    if any(d.devuelve_id is not None for d in venta.detalles.all()):
+        return _resultado_cambio(venta, resultado, filas, empleados, receptora, cajon, sin_cajon, por_especial)
+
     if not cajon:
         # Sin dinero (p. ej. solo regalos) no hay nada que avisar.
         caso = "sin_duena" if (neto > 0 or tarjeta > 0) else "sin_efectivo"
@@ -686,5 +822,83 @@ def reparto_efectivo_venta(venta_id):
         # Lo que se pasa a las demás y no venía en el billete de esta venta
         # (pagaron con tarjeta): sale del fondo de la caja de la receptora.
         del_fondo=float(max(CERO, -cajon[receptora]["efectivo"])),
+    )
+    return resultado
+
+
+def _resultado_cambio(venta, resultado, filas, empleados, receptora, cajon, sin_cajon, por_especial):
+    """
+    reparto_efectivo_venta de una venta con renglones de devolución (cambio
+    con ticket o devolver dinero): caso "cambio". El cliente le da lo que
+    paga a la receptora y ella da la feria; después cada cajón tiene que
+    terminar con su efectivo de esta venta (negativo = sale de ahí). Las
+    filas sin dueña se quedan en la caja de la receptora, como siempre.
+      devolver_cliente: [{"de", "monto"}] quién le da al cliente lo que
+                        sobra del ticket (primero quien más tiene que dar)
+      transferencias:   [{"de", "a", "monto"}] liquidación mínima entre
+                        cajones (greedy: de la que más da a la que más recibe)
+    "pasar" va vacío: lo que se pasa está en transferencias.
+    """
+    neto = efectivo_neto(venta)
+    resultado.update(caso="cambio", sin_cajon=float(sin_cajon), devolver_cliente=[], transferencias=[])
+    if not cajon:
+        # Nadie con caja ni responsable de servicios: sale de la caja.
+        resultado["por_duena"] = por_especial
+        if neto < 0:
+            resultado["devolver_cliente"] = [
+                {"de": {"empleado_id": None, "nombre": venta.caja_nombre or "Caja"}, "monto": float(-neto)}]
+        return resultado
+
+    nombres = _nombres_por_cajon(cajon, empleados)
+
+    def persona(cid):
+        return {"empleado_id": cid, "nombre": nombres[cid]}
+
+    def clave(cid):
+        return (nombres[cid].casefold(), cid)
+
+    orden = [receptora] + [c for c in _orden_receptora(filas, empleados) if c != receptora]
+    # Lo que le falta (> 0) o le sobra (< 0) a cada cajón tras el cobro.
+    falta = {cid: cajon[cid]["efectivo"] for cid in orden}
+    falta[receptora] += sin_cajon
+    if neto > 0:
+        falta[receptora] -= neto
+    dar = {cid: -v for cid, v in falta.items() if v < 0}
+    recibir = {cid: v for cid, v in falta.items() if v > 0}
+
+    devolver = []
+    por_dar = -neto if neto < 0 else CERO
+    for cid in sorted(dar, key=lambda c: (-dar[c], clave(c))):
+        if por_dar <= 0:
+            break
+        monto = min(dar[cid], por_dar)
+        devolver.append({"de": persona(cid), "monto": float(monto)})
+        dar[cid] -= monto
+        por_dar -= monto
+
+    transferencias = []
+    while True:
+        dan = [c for c in dar if dar[c] > 0]
+        reciben = [c for c in recibir if recibir[c] > 0]
+        if not dan or not reciben:
+            break
+        de = min(dan, key=lambda c: (-dar[c], clave(c)))
+        a = min(reciben, key=lambda c: (-recibir[c], clave(c)))
+        monto = min(dar[de], recibir[a])
+        transferencias.append({"de": persona(de), "a": persona(a), "monto": float(monto)})
+        dar[de] -= monto
+        recibir[a] -= monto
+
+    tarjeta = _dec(venta.pagado_tarjeta)
+    resultado.update(
+        receptora=persona(receptora),
+        por_duena=[{"empleado_id": cid, "nombre": nombres[cid], "total": float(cajon[cid]["total"])}
+                   for cid in orden] + por_especial,
+        queda_receptora=float(cajon[receptora]["efectivo"]),
+        clip=({"empleado_id": receptora, "nombre": nombres[receptora], "monto": float(tarjeta)}
+              if tarjeta > 0 else None),
+        del_fondo=float(max(CERO, -cajon[receptora]["efectivo"])),
+        devolver_cliente=devolver,
+        transferencias=transferencias,
     )
     return resultado

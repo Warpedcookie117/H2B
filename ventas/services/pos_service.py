@@ -76,9 +76,25 @@ class POSService:
     @staticmethod
     @transaction.atomic
     def crear_venta(empleado, sucursal, caja_id, carrito, pagado_efectivo, pagado_tarjeta, descuento_pct=0,
-                    clip_empleado_id=None):
+                    clip_empleado_id=None, ticket_cambio=None):
+        """
+        ticket_cambio (opcional, cambio con ticket; solo dueñas, lo valida la
+        vista): {"venta_id", "renglones": [{"detalle_id", "cantidad"}]}. Lo
+        que regresa paga como si fuera dinero (devolucion_service): se cobra
+        solo lo que falta; si el ticket vale más, Venta.total queda negativo
+        y el cambio es lo que se le devuelve al cliente.
+        """
 
         POSService._cap_regalos(carrito)
+
+        # 0) Cambio con ticket: se valida y se bloquean los renglones del
+        # ticket antes de todo (dos cambios a la vez no regresan la misma pieza).
+        calculo = None
+        if ticket_cambio:
+            from ventas.services import devolucion_service
+            calculo = devolucion_service.calcular_credito(
+                ticket_cambio.get("venta_id"), ticket_cambio.get("renglones"), bloquear=True,
+            )
 
         detalles = []
         subtotal = 0
@@ -148,6 +164,16 @@ class POSService:
         descuento = subtotal * (pct / 100)
         total = subtotal - descuento
 
+        # 2b) Con ticket de cambio el total es lo nuevo menos lo que vale el
+        # ticket (puede quedar negativo) y los pagos se validan contra lo
+        # que falta por cobrar.
+        total_venta = total
+        if calculo is not None:
+            total_venta = round(total - float(calculo["credito"]), 2)
+            if total_venta <= 0 and (pagado_efectivo > 0 or pagado_tarjeta > 0):
+                raise ValueError("El ticket ya paga todo. No cobres nada.")
+            total = max(0, total_venta)
+
         # 3) Validar pagos
 
         # La tarjeta nunca da cambio: no puede cobrar más que el total de la cuenta.
@@ -176,6 +202,13 @@ class POSService:
         cambio = pagado_efectivo - max(0, total - pagado_tarjeta)
         if cambio < 0:
             cambio = 0
+        if total_venta < 0:
+            cambio = -total_venta   # lo que sobra del ticket se le devuelve
+
+        if calculo is not None and pagado_efectivo == 0 and pagado_tarjeta == 0:
+            metodo_pago = "ticket"
+        else:
+            metodo_pago = POSService.determinar_metodo_pago(pagado_efectivo, pagado_tarjeta)
 
         # 4) Ubicación de venta
         ubicacion_venta = sucursal.ubicaciones.get(tipo="piso")
@@ -204,14 +237,22 @@ class POSService:
             caja_nombre=caja_nombre,
             subtotal=subtotal,
             descuento=descuento,
-            total=total,
-            metodo_pago=POSService.determinar_metodo_pago(pagado_efectivo, pagado_tarjeta),
+            total=total_venta,
+            metodo_pago=metodo_pago,
             pagado_efectivo=pagado_efectivo,
             pagado_tarjeta=pagado_tarjeta,
             cambio=cambio,
             pago_en_seco=True,   # regla vigente: nada queda como deuda (reparto.py)
             clip_de_id=clip_de_id,
+            ticket_cambio=calculo["ticket"] if calculo is not None else None,
         )
+
+        # 6b) Lo que regresa del ticket: renglones de devolución y piezas al
+        # Piso, antes de descontar lo nuevo (se puede llevar la misma pieza).
+        por_revisar = 0
+        if calculo is not None:
+            from ventas.services.devolucion_service import aplicar_devolucion
+            por_revisar = aplicar_devolucion(venta, calculo, empleado, sucursal)
 
         # 7) Crear detalles + descontar inventario
         for d in detalles:
@@ -263,6 +304,7 @@ class POSService:
             "venta": venta,
             "detalles": detalles,
             "ticket_texto": ticket_texto,
+            "por_revisar": por_revisar,
         }
 
     @staticmethod

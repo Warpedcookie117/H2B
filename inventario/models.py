@@ -562,3 +562,43 @@ class MovimientoInventario(models.Model):
 
         if self.tipo == 'ajuste' and not self.destino:
             raise ValidationError("Los ajustes requieren una ubicación destino.")
+
+
+class PiezaPorRevisar(models.Model):
+    """
+    Pieza que regresó un cliente (cambio con ticket) de un producto que ya
+    se borró de la BD: no hay a qué Inventario sumarla. Queda aquí para que
+    una dueña la registre otra vez o la descarte (pestaña "Por revisar").
+    """
+    ESTADOS = [
+        ("pendiente", "Pendiente"),
+        ("registrado", "Registrado"),
+        ("descartado", "Descartado"),
+    ]
+
+    nombre = models.CharField(max_length=150)
+    atributos = models.JSONField(null=True, blank=True)
+    cantidad = models.PositiveIntegerField()
+    # Piso de la sucursal donde se hizo el cambio (ahí está la pieza).
+    ubicacion = models.ForeignKey(Ubicacion, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="piezas_por_revisar")
+    # Renglón de devolución que la trajo (string: ventas ya importa inventario).
+    renglon = models.ForeignKey("ventas.VentaDetalle", on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name="piezas_por_revisar")
+    # Id del ticket original (el que trajo el cliente).
+    ticket = models.IntegerField()
+    creada = models.DateTimeField(auto_now_add=True)
+    creada_por = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name="piezas_por_revisar_creadas")
+    estado = models.CharField(max_length=20, choices=ESTADOS, default="pendiente")
+    resuelta_por = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="piezas_por_revisar_resueltas")
+    resuelta_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-creada"]
+        verbose_name = "Pieza por revisar"
+        verbose_name_plural = "Piezas por revisar"
+
+    def __str__(self):
+        return f"{self.nombre} x{self.cantidad} (ticket {self.ticket})"

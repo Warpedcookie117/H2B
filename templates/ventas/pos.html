@@ -158,6 +158,13 @@
                             title="Configurar impresora térmica">
                         Config impresora
                     </button>
+                    {% if request.user.empleado.rol == "dueño" %}
+                    {# Abre el selector de piezas de static/js/pos/devolucion.js #}
+                    <button type="button" id="btn-devolver-dinero"
+                            class="pos-menu-item pos-menu-item--devolver">
+                        Devolver dinero
+                    </button>
+                    {% endif %}
                     <a href="{% url 'ventas:corte_caja' %}"
                        class="pos-menu-item pos-menu-item--corte">
                         Corte de caja
@@ -248,6 +255,20 @@
             Total a cobrar: <span>$<span id="pago-total-display">0.00</span></span>
         </p>
 
+        {# Paga con ticket (solo la dueña) — lo maneja static/js/pos/ui.js #}
+        {% if request.user.empleado.rol == "dueño" %}
+        <div id="pago-ticket" class="pos-pago-ticket" hidden>
+            <span id="pago-ticket-texto" class="pos-pago-ticket__texto"></span>
+            <span id="pago-ticket-monto" class="pos-pago-ticket__monto"></span>
+            <button type="button" id="pago-ticket-quitar" class="pos-pago-ticket__quitar"
+                    aria-label="Quitar el ticket" title="Quitar el ticket">&times;</button>
+        </div>
+        <p id="pago-falta" class="pos-pago-falta" hidden></p>
+        <button type="button" id="pago-con-ticket" class="pos-pago-btn-ticket">
+            Paga con ticket
+        </button>
+        {% endif %}
+
         <div class="pos-pago-field">
             <label class="pos-pago-label">Efectivo:</label>
             <input id="pago-efectivo" type="text" inputmode="decimal" autocomplete="off"
@@ -287,6 +308,54 @@
 </div>
 
 
+{# ========================================================= #}
+{# SELECTOR DE PIEZAS QUE REGRESAN (solo la dueña)           #}
+{# "Paga con ticket" y "Devolver dinero" — static/js/pos/devolucion.js #}
+{# Las URL con ticket llevan un 0 que el JS cambia por el número. #}
+{# ========================================================= #}
+{% if request.user.empleado.rol == "dueño" %}
+<div id="modal-devolucion" class="pos-modal pos-modal--hidden"
+     role="dialog" aria-modal="true" aria-labelledby="devol-titulo"
+     data-url-ticket="{% url 'ventas:ticket_para_devolver' 0 %}"
+     data-url-credito="{% url 'ventas:ticket_credito' 0 %}"
+     data-url-devolver="{% url 'ventas:devolver_dinero' %}">
+    <div class="pos-modal-content pos-devol-content pos-animate-scale">
+
+        <h2 id="devol-titulo" class="pos-modal-titulo">Paga con ticket</h2>
+
+        <form id="devol-buscar" class="pos-devol-buscar" autocomplete="off" novalidate>
+            <label for="devol-numero" class="pos-pago-label">Número de ticket</label>
+            <div class="pos-devol-buscar__fila">
+                <input id="devol-numero" type="text" inputmode="numeric" pattern="[0-9]*"
+                       maxlength="10" class="pos-devol-numero" autocomplete="off">
+                <button type="submit" id="devol-buscar-btn"
+                        class="pos-modal-btn pos-modal-btn--cerrar pos-devol-buscar__btn">Buscar</button>
+            </div>
+        </form>
+
+        <div id="devol-error" class="pos-alerta pos-alerta--error pos-devol-error" role="alert" hidden></div>
+
+        <p id="devol-ticket" class="pos-devol-ticket" hidden></p>
+
+        <div id="devol-lista" class="pos-devol-lista"></div>
+
+        <div class="pos-devol-pie">
+            <p id="devol-saldo" class="pos-devol-saldo" hidden>
+                Saldo a favor <span id="devol-saldo-monto" class="pos-devol-saldo__monto">$0.00</span>
+            </p>
+            <div class="pos-modal-botones">
+                <button type="button" id="devol-confirmar"
+                        class="pos-modal-btn pos-modal-btn--confirmar" hidden disabled>Listo</button>
+                <button type="button" id="devol-cancelar"
+                        class="pos-modal-btn pos-modal-btn--cancelar">Cancelar</button>
+            </div>
+        </div>
+
+    </div>
+</div>
+{% endif %}
+
+
 {% include "caja_chica/_modal_compraste.html" %}
 
 
@@ -296,10 +365,10 @@
 <div id="modal-resultado" class="pos-modal pos-modal--hidden">
     <div class="pos-modal-content pos-animate-scale">
 
-        <h2 class="pos-modal-titulo">✅ Venta realizada</h2>
+        <h2 id="resultado-titulo" class="pos-modal-titulo">✅ Venta realizada</h2>
 
         <div class="pos-resultado-field pos-resultado-field--total">
-            <p class="pos-resultado-label">Total de la cuenta</p>
+            <p id="resultado-total-label" class="pos-resultado-label">Total de la cuenta</p>
             <p class="pos-resultado-valor pos-resultado-valor--total">$<span id="resultado-total-venta">0.00</span></p>
         </div>
 
@@ -318,6 +387,9 @@
 
         {# ¿Cómo acomodo el dinero? — lo llena static/js/pos/reparto.js #}
         <div id="resultado-reparto" class="pos-resultado-reparto" hidden></div>
+
+        {# Cambio / devolución: piezas de productos que ya no existen #}
+        <p id="resultado-por-revisar" class="pos-resultado-por-revisar" hidden></p>
 
         <div id="resultado-impresion" class="pos-resultado-impresion"></div>
 

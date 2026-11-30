@@ -30,6 +30,24 @@
     </div>
   </div>
 
+  <!-- PESTAÑAS -->
+  <div class="grid grid-cols-2 gap-3" role="tablist">
+    <button type="button" role="tab" data-tab="desactivados" id="tab-desactivados"
+            aria-selected="{% if tab_activa == 'desactivados' %}true{% else %}false{% endif %}"
+            class="tab-inactivos btn-90s min-w-0 border-4 border-black shadow-[4px_4px_0_0_black]
+                   font-black text-xs sm:text-sm uppercase tracking-widest px-2 py-3 text-center leading-tight
+                   {% if tab_activa == 'desactivados' %}bg-black text-white{% else %}bg-white text-black{% endif %}">
+      Desactivados
+    </button>
+    <button type="button" role="tab" data-tab="revisar" id="tab-revisar"
+            aria-selected="{% if tab_activa == 'revisar' %}true{% else %}false{% endif %}"
+            class="tab-inactivos btn-90s min-w-0 border-4 border-black shadow-[4px_4px_0_0_black]
+                   font-black text-xs sm:text-sm uppercase tracking-widest px-2 py-3 text-center leading-tight
+                   {% if tab_activa == 'revisar' %}bg-black text-white{% else %}bg-white text-black{% endif %}">
+      Por revisar (<span id="contadorRevisar">{{ total_revisar }}</span>)
+    </button>
+  </div>
+
   <!-- MENSAJES DJANGO -->
   {% if messages %}
   <div class="space-y-2">
@@ -44,6 +62,9 @@
 
   <!-- MENSAJE GLOBAL JS -->
   <div id="mensajeGlobal"></div>
+
+  <!-- PANEL: DESACTIVADOS -->
+  <div id="panel-desactivados" role="tabpanel" class="space-y-8{% if tab_activa != 'desactivados' %} hidden{% endif %}">
 
   <!-- BUSCADOR -->
   <div class="border-4 border-black shadow-[4px_4px_0_0_black] flex items-stretch">
@@ -205,6 +226,83 @@
   </div>
 
   {% include "partials/paginacion.html" %}
+
+  </div>
+
+  <!-- PANEL: POR REVISAR -->
+  <div id="panel-revisar" role="tabpanel" class="space-y-4{% if tab_activa != 'revisar' %} hidden{% endif %}">
+
+    <p class="font-bold text-sm text-gray-700">
+      Piezas que regresó un cliente de productos que ya se borraron. Están en el piso de la tienda.
+    </p>
+
+    <div id="gridRevisar"
+         class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5">
+      {% for pieza in piezas_revisar %}
+      <div id="card_revisar_{{ pieza.id }}"
+           class="card-revisar border-4 border-black shadow-[6px_6px_0_0_black] bg-white flex flex-col">
+
+        <div class="border-b-4 border-black px-3 py-1 flex items-center gap-1.5 bg-[#FFBE0B]">
+          <span class="font-black text-black text-[9px] uppercase tracking-widest">Por revisar</span>
+          <span class="text-black/70 text-[9px] font-bold ml-auto">{{ pieza.creada|date:"d/m/Y H:i" }}</span>
+        </div>
+
+        <div class="p-3 flex flex-col flex-1">
+          <h3 class="font-black text-black text-xs uppercase tracking-wide text-center mb-2 leading-tight break-words">
+            {{ pieza.nombre }}
+          </h3>
+
+          {% if pieza.chips %}
+          <div class="flex flex-wrap justify-center gap-1 mb-2">
+            {% for chip in pieza.chips %}
+            <span class="border-2 border-black bg-[#80DEEA] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide break-words">{{ chip }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <p class="text-sm font-black text-center text-black mb-1">
+            {{ pieza.cantidad }} pieza{{ pieza.cantidad|pluralize }}
+          </p>
+          <p class="text-[10px] font-bold text-center text-gray-600 uppercase tracking-widest mb-1">
+            Ticket {{ pieza.ticket }}
+          </p>
+          <p class="text-[10px] font-semibold text-center text-gray-500 mb-3">
+            {% if pieza.ubicacion %}{% if pieza.ubicacion.sucursal %}{{ pieza.ubicacion.sucursal.nombre }} · {% endif %}{{ pieza.ubicacion.nombre }}{% else %}Sin ubicación{% endif %}
+          </p>
+
+          {% if es_dueno %}
+          <div class="mt-auto space-y-1.5">
+            <a href="{% url 'inventario:nuevo_producto' %}"
+               class="btn-90s w-full border-4 border-black shadow-[3px_3px_0_0_black]
+                      bg-[#3A86FF] text-white font-black text-[10px] uppercase tracking-widest
+                      py-1.5 flex items-center justify-center">
+              Registrar producto
+            </a>
+            <button type="button" data-pieza="{{ pieza.id }}" data-estado="registrado"
+                    class="btn-resolver-pieza btn-90s w-full border-4 border-black shadow-[3px_3px_0_0_black]
+                           bg-[#06D6A0] text-black font-black text-[10px] uppercase tracking-widest
+                           py-1.5 flex items-center justify-center">
+              Ya lo registré
+            </button>
+            <button type="button" data-pieza="{{ pieza.id }}" data-estado="descartado"
+                    class="btn-resolver-pieza btn-90s w-full border-4 border-black shadow-[3px_3px_0_0_black]
+                           bg-[#FF006E] text-white font-black text-[10px] uppercase tracking-widest
+                           py-1.5 flex items-center justify-center">
+              Descartar
+            </button>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div id="vacioRevisar"
+         class="border-4 border-black shadow-[6px_6px_0_0_black] bg-white p-8 text-center{% if piezas_revisar %} hidden{% endif %}">
+      <p class="font-black text-gray-500 uppercase tracking-widest text-sm">No hay piezas por revisar.</p>
+    </div>
+
+  </div>
 
   <!-- MODAL REACTIVAR -->
   <div id="modalReactivar" class="modal-90s hidden">

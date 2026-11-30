@@ -1415,3 +1415,280 @@
   .pos-resultado-reparto__leyenda { font-size: 1rem; }
   .pos-resultado-reparto__feria { font-size: 0.9rem; }
 }
+
+/* ============================
+   CAMBIOS CON TICKET Y DEVOLVER DINERO (solo la dueña)
+   Modal de pago: [Paga con ticket] → Ticket 123  -$50.00 [×] / Falta $30.00
+   Selector de piezas (static/js/pos/devolucion.js): número de ticket,
+   tarjetas por renglón con la franja de su dueña, SALDO A FAVOR abajo.
+   ============================ */
+.pos-pago-btn-ticket {
+  display: block;
+  width: 100%;
+  margin: -0.25rem 0 1rem;
+  padding: 0.55rem 0.75rem;
+  border: 3px solid var(--pos-negro);
+  box-shadow: var(--pos-sombra-sm);
+  background: var(--pos-card-3);
+  color: var(--pos-negro);
+  font-weight: var(--pos-font-bold);
+  font-size: 0.9rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+.pos-pago-btn-ticket:hover  { transform: translate(-2px,-2px); box-shadow: 6px 6px 0 0 var(--pos-negro); }
+.pos-pago-btn-ticket:active { transform: translate(2px,2px);   box-shadow: 2px 2px 0 0 var(--pos-negro); }
+.pos-pago-btn-ticket[hidden] { display: none; }
+
+.pos-pago-ticket {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: -0.25rem 0 0.5rem;
+  padding: 0.4rem 0.4rem 0.4rem 0.75rem;
+  border: 3px solid var(--pos-negro);
+  background: var(--pos-card-3);
+  color: var(--pos-negro);
+  font-weight: var(--pos-font-bold);
+}
+.pos-pago-ticket[hidden] { display: none; }
+.pos-pago-ticket__texto { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pos-pago-ticket__monto {
+  font-family: 'Courier New', monospace;
+  font-size: 1.15rem;
+  white-space: nowrap;
+  color: var(--pos-verde);
+}
+.pos-pago-ticket__quitar {
+  flex: 0 0 auto;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 3px solid var(--pos-negro);
+  background: var(--pos-rosa);
+  color: var(--pos-blanco);
+  font-size: 1.3rem;
+  font-weight: var(--pos-font-bold);
+  line-height: 1;
+  cursor: pointer;
+}
+.pos-pago-ticket__quitar:disabled { opacity: 0.5; cursor: default; }
+
+.pos-pago-falta {
+  margin: 0 0 1rem;
+  text-align: center;
+  font-family: 'Courier New', monospace;
+  font-size: 1.25rem;
+  font-weight: var(--pos-font-bold);
+  color: var(--pos-rosa);
+}
+.pos-pago-falta[hidden] { display: none; }
+.pos-pago-falta--listo { color: #16a34a; }
+
+.pos-pago-input:disabled { background: #e5e7eb; color: #6b7280; cursor: not-allowed; }
+
+.pos-menu-item--devolver { background: var(--pos-cyan); color: var(--pos-negro); font-family: inherit; }
+
+/* Selector de piezas: encima del modal de pago */
+#modal-devolucion { z-index: 60; }
+.pos-devol-content {
+  max-width: 40rem;
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: 0;
+}
+
+.pos-devol-buscar { margin-bottom: 0.75rem; }
+.pos-devol-buscar .pos-pago-label { display: block; margin-bottom: 0.3rem; }
+.pos-devol-buscar__fila { display: flex; gap: 0.5rem; align-items: stretch; }
+.pos-devol-numero {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: var(--pos-borde);
+  font-family: 'Courier New', monospace;
+  font-size: 2rem;
+  font-weight: var(--pos-font-bold);
+  text-align: center;
+  letter-spacing: 0.08em;
+  color: var(--pos-negro);
+  background: var(--pos-blanco);
+  outline: none;
+}
+.pos-devol-numero:focus { box-shadow: var(--pos-sombra-sm); background: var(--pos-cyan); }
+.pos-devol-buscar__btn { flex: 0 0 auto; padding: 0.5rem 1rem; }
+.pos-devol-buscar__btn:disabled { opacity: 0.6; cursor: default; }
+
+.pos-devol-error { margin-bottom: 0.75rem; text-transform: none; letter-spacing: 0; }
+.pos-devol-error[hidden] { display: none; }
+
+.pos-devol-ticket {
+  margin: 0 0 0.75rem;
+  padding: 0.3rem 0.6rem;
+  border: 2px solid var(--pos-negro);
+  background: var(--pos-negro);
+  color: var(--pos-amarillo);
+  font-size: 0.85rem;
+  font-weight: var(--pos-font-bold);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pos-devol-ticket[hidden] { display: none; }
+
+.pos-devol-lista {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: 0.75rem;
+  padding: 0 0.25rem 0.25rem 0;   /* que se vea la sombra de las tarjetas */
+}
+.pos-devol-lista--ocupada { pointer-events: none; opacity: 0.6; }
+.pos-devol-vacio {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 0.75rem;
+  border: 2px dashed var(--pos-negro);
+  text-align: center;
+  font-weight: 700;
+}
+
+/* Tarjeta de cada renglón; la franja de arriba es el color de su dueña */
+.pos-devol-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0 0.6rem 0.6rem;
+  border: 3px solid var(--pos-negro);
+  box-shadow: var(--pos-sombra-sm);
+  background: var(--pos-blanco);
+  color: var(--pos-negro);
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.1s ease, transform 0.1s ease;
+}
+.pos-devol-card::before {
+  content: "";
+  height: 14px;
+  margin: 0 -0.6rem;
+  background: var(--pos-franja, var(--pos-negro));
+  border-bottom: 3px solid var(--pos-negro);
+}
+.pos-devol-card:active { transform: translate(2px,2px); }
+.pos-devol-card--elegida { background: var(--pos-card-1); }
+.pos-devol-card--apagada {
+  cursor: default;
+  opacity: 0.55;
+  filter: grayscale(1);
+  box-shadow: none;
+}
+.pos-devol-card--apagada:active { transform: none; }
+
+.pos-devol-card__cuerpo { display: flex; gap: 0.6rem; align-items: flex-start; min-width: 0; }
+.pos-devol-card__foto {
+  flex: 0 0 auto;
+  width: 4rem;
+  height: 4rem;
+  object-fit: cover;
+  border: 2px solid var(--pos-negro);
+  background: var(--pos-blanco);
+}
+.pos-devol-card__info { flex: 1 1 auto; min-width: 0; }
+.pos-devol-card__info > p { margin: 0; overflow-wrap: anywhere; }
+.pos-devol-card__nombre { font-weight: var(--pos-font-bold); font-size: 0.95rem; line-height: 1.25; }
+.pos-devol-card__pres   { font-size: 0.8rem; font-weight: 700; color: var(--pos-morado); }
+.pos-devol-card__dato   { font-size: 0.85rem; font-weight: 700; }
+.pos-devol-card__ya {
+  margin: 0;
+  padding: 0.3rem;
+  border: 2px solid var(--pos-negro);
+  text-align: center;
+  font-weight: var(--pos-font-bold);
+  text-transform: uppercase;
+  font-size: 0.8rem;
+}
+
+/* [-] n [+]  [Regresa todo] — botones grandes para el dedo */
+.pos-devol-card__controles { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
+.pos-devol-card__btn,
+.pos-devol-card__todo {
+  height: 2.75rem;
+  border: 3px solid var(--pos-negro);
+  box-shadow: 2px 2px 0 0 var(--pos-negro);
+  font-weight: var(--pos-font-bold);
+  cursor: pointer;
+  color: var(--pos-negro);
+}
+.pos-devol-card__btn { width: 2.75rem; font-size: 1.4rem; line-height: 1; background: var(--pos-amarillo); }
+.pos-devol-card__todo {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--pos-blanco);
+}
+.pos-devol-card__btn:disabled,
+.pos-devol-card__todo:disabled { opacity: 0.4; cursor: default; box-shadow: none; }
+.pos-devol-card__num {
+  min-width: 2.25rem;
+  text-align: center;
+  font-family: 'Courier New', monospace;
+  font-size: 1.5rem;
+  font-weight: var(--pos-font-bold);
+}
+
+/* Pie fijo abajo: SALDO A FAVOR $X y los botones */
+.pos-devol-pie {
+  position: sticky;
+  bottom: 0;
+  margin: 0.75rem -1.5rem 0;
+  padding: 0.75rem 1.5rem 1.25rem;
+  border-top: var(--pos-borde);
+  background: var(--pos-blanco);
+}
+.pos-devol-saldo {
+  margin: 0 0 0.75rem;
+  text-align: center;
+  font-size: 1.15rem;
+  font-weight: var(--pos-font-bold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+}
+.pos-devol-saldo[hidden] { display: none; }
+.pos-devol-saldo__monto {
+  display: block;
+  font-family: 'Courier New', monospace;
+  font-size: 2.2rem;
+  color: var(--pos-verde);
+  white-space: nowrap;
+}
+.pos-devol-pie .pos-modal-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
+
+/* Resultado: "1 pieza fue a Por revisar" */
+.pos-resultado-por-revisar {
+  margin: 0.75rem 0 0;
+  padding: 0.4rem 0.5rem;
+  border: 2px solid var(--pos-negro);
+  background: var(--pos-amarillo);
+  color: var(--pos-negro);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+}
+.pos-resultado-por-revisar[hidden] { display: none; }
+
+/* Teléfono: más espacio para las tarjetas, nada de scroll lateral */
+@media (max-width: 480px) {
+  #modal-devolucion { padding: 0.5rem; }
+  .pos-devol-content { padding: 1rem 1rem 0; max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem); }
+  .pos-devol-pie { margin: 0.75rem -1rem 0; padding: 0.6rem 1rem 1rem; }
+  .pos-devol-numero { font-size: 1.6rem; }
+  .pos-devol-saldo__monto { font-size: 1.9rem; }
+}

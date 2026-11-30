@@ -94,13 +94,58 @@ def generar_texto_ticket(obj):
         if cfg.direccion:
             lineas.append(_c(cfg.direccion))
         lineas.append(_c(f"TICKET DE VENTA: {venta.id}"))
+
+        # Cambio con ticket / devolver dinero: lo que regresa va aparte, en
+        # negativo, y no cuenta en Piezas.
+        detalles = list(venta.detalles.all())
+        regresa = [d for d in detalles if d.devuelve_id is not None]
+        nuevos = [d for d in detalles if d.devuelve_id is None]
+        es_devolucion = venta.metodo_pago == "devolucion"
+        ticket_original = venta.ticket_cambio_id
+        if regresa:
+            texto = "DEVOLUCION" if es_devolucion else "CAMBIO"
+            lineas.append(_c(f"{texto} DEL TICKET: {ticket_original}"))
+
         lineas.append(_c(f"Fecha: {timezone.localtime(venta.fecha).strftime('%d/%m/%Y %H:%M')}"))
         lineas.append(_sep())
+
+        def linea(etiqueta, precio_str):
+            espacio = ANCHO - len(etiqueta) - len(precio_str)
+            if espacio > 0:
+                return [f"{etiqueta}{' ' * espacio}{precio_str}"]
+            return [etiqueta, f"  {precio_str}"]
+
+        def nombre_de(item):
+            nombre = item.nombre_snapshot or (
+                item.producto.nombre if item.producto else "PRODUCTO ELIMINADO"
+            )
+            if item.presentacion_nombre:
+                nombre = f"{nombre} - {item.presentacion_nombre}"
+            producto_id = item.producto.id if item.producto else "?"
+            return f"#{producto_id} {nombre}" if cfg.mostrar_id_producto else nombre
+
+        credito = -sum((d.subtotal for d in regresa), 0)
+        if regresa:
+            lineas.append(_c("REGRESA"))
+            for d in regresa:
+                monto = -d.subtotal
+                lineas += linea(f"{nombre_de(d)} x{-d.cantidad}", f"-${monto:.2f}" if monto else "$0.00")
+            lineas.append(_sep())
+
+        if es_devolucion:
+            lineas.append(f"Se devolvio: ${credito:.2f}")
+            lineas.append(_sep())
+            if cfg.mensaje_agradecimiento:
+                lineas.append(_c(cfg.mensaje_agradecimiento))
+            return "\n".join(lineas)
+
+        if regresa:
+            lineas.append(_c("SE LLEVA"))
 
         tipos_precio = set()
         piezas = 0
 
-        for item in venta.detalles.all():
+        for item in nuevos:
             tipo_snap = (item.atributos_snapshot or {}).get("tipo")
             es_regalo = tipo_snap == "regalo"
             # Servicios y cobro rápido no son piezas.
@@ -150,13 +195,20 @@ def generar_texto_ticket(obj):
 
         lineas.append(f"Subtotal:  ${venta.subtotal:.2f}")
         lineas.append(f"Descuento: ${venta.descuento:.2f}")
-        lineas.append(f"Total:     ${venta.total:.2f}")
-        lineas.append(_sep())
-        lineas.append(_c("METODO DE PAGO"))
-        lineas.append(f"Efectivo: ${venta.pagado_efectivo:.2f}")
-        lineas.append(f"Tarjeta:  ${venta.pagado_tarjeta:.2f}")
-        lineas.append(f"Cambio:   ${venta.cambio:.2f}")
-        lineas.append(_sep())
+        if regresa:
+            lineas.append(f"Ticket {ticket_original}: -${credito:.2f}")
+        if venta.total < 0:
+            # El ticket valía más que lo nuevo: se le devuelve la diferencia.
+            lineas.append(f"A devolver: ${-venta.total:.2f}")
+            lineas.append(_sep())
+        else:
+            lineas.append(f"Total:     ${venta.total:.2f}")
+            lineas.append(_sep())
+            lineas.append(_c("METODO DE PAGO"))
+            lineas.append(f"Efectivo: ${venta.pagado_efectivo:.2f}")
+            lineas.append(f"Tarjeta:  ${venta.pagado_tarjeta:.2f}")
+            lineas.append(f"Cambio:   ${venta.cambio:.2f}")
+            lineas.append(_sep())
         if cfg.mensaje_pie:
             lineas.append(_c(cfg.mensaje_pie))
         if cfg.mensaje_agradecimiento:

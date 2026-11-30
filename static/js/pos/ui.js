@@ -27,7 +27,15 @@ import {
     validarPago,
     validarMontosPago,
     procesarPago,
-    pedirClipDeLaVenta
+    pedirClipDeLaVenta,
+    ticketCambio,
+    setTicketCambio,
+    limpiarTicketCambio,
+    porCobrar,
+    ticketCubreTodo,
+    sobranteTicket,
+    nuevaClaveDevolucion,
+    procesarDevolucion,
 } from "./pago.js";
 
 import { actualizarTotales } from "./totales.js";
@@ -35,6 +43,7 @@ import { escalonesDe } from "./precios.js";
 import { imprimirTicket } from "./impresion.js";
 import { pintarReparto } from "./reparto.js";
 import { aplicarStockDeVenta } from "./stock.js";
+import { abrirSelectorDevolucion } from "./devolucion.js";
 
 
 // ============================================================
@@ -53,9 +62,15 @@ export function initUI() {
 
     setOnCarritoActualizado(() => {
         console.log("[POS:ui] onCarritoActualizado → renderCarritoUI + actualizarTotales");
+        // Sin nada en el carrito no hay venta: el ticket de cambio se suelta
+        if (carrito.length === 0) limpiarTicketCambio();
         renderCarritoUI();
         actualizarTotales();
     });
+
+    // Carrito limpiado (venta cobrada, cuenta pendiente guardada…): el
+    // ticket de cambio no pasa a la siguiente cuenta.
+    document.addEventListener("pos:carrito-limpiado", limpiarTicketCambio);
 
     // Redibuja el carrito cuando promociones.js actualiza promos_pendientes
     document.addEventListener("pos:redraw-carrito", () => {
@@ -70,6 +85,7 @@ export function initUI() {
     initModalResultado();
     initModalServicio();
     initModalCobroRapido();
+    initDevolverDinero();
     console.log("[POS:ui] initUI completo ✓");
 }
 
@@ -600,6 +616,14 @@ function initModalPago() {
     const chkImprimir   = document.getElementById("pago-imprimir-ticket");
     const avisoClip     = document.getElementById("pago-clip");
 
+    // Paga con ticket — estos solo existen si entró la dueña (pos.html)
+    const btnTicket       = document.getElementById("pago-con-ticket");
+    const filaTicket      = document.getElementById("pago-ticket");
+    const textoTicket     = document.getElementById("pago-ticket-texto");
+    const montoTicket     = document.getElementById("pago-ticket-monto");
+    const btnQuitarTicket = document.getElementById("pago-ticket-quitar");
+    const faltaTicket     = document.getElementById("pago-falta");
+
     // A quién le toca el Clip de esta cuenta (lo calcula el backend al abrir
     // el modal). `peticionClip` descarta respuestas de una apertura anterior.
     // opcionesClip: {empleado_id, nombre, respaldo, le_falta} — si lo que entra
@@ -611,7 +635,7 @@ function initModalPago() {
     // {empleado_id, nombre} del Clip donde se cobra con lo que va tecleado.
     function clipElegido() {
         if (!opcionesClip) return null;
-        const efectivoQueEntra = totalConDescuento() - parsearMonto(inputTarjeta.value);
+        const efectivoQueEntra = porCobrar() - parsearMonto(inputTarjeta.value);
         const r = opcionesClip.respaldo;
         return (r && efectivoQueEntra < Number(opcionesClip.le_falta)) ? r : opcionesClip;
     }
@@ -628,7 +652,7 @@ function initModalPago() {
         if (!avisoClip) return;
         const tarjeta = parsearMonto(inputTarjeta.value);
         const clipNombre = clipElegido()?.nombre || null;
-        const visible = Boolean(clipNombre) && tarjeta > 0 && tarjeta <= totalConDescuento();
+        const visible = Boolean(clipNombre) && tarjeta > 0 && tarjeta <= porCobrar();
         avisoClip.hidden = !visible;
         if (!visible) return;
 
@@ -675,9 +699,9 @@ function initModalPago() {
     function actualizarInfoPago() {
         const efectivo   = parsearMonto(inputEfectivo.value);
         const tarjeta    = parsearMonto(inputTarjeta.value);
-        const total      = totalConDescuento();
+        const total      = porCobrar();
 
-        if (efectivo + tarjeta === 0) {
+        if (efectivo + tarjeta === 0 || ticketCubreTodo()) {
             infoBox.textContent = "";
             infoBox.className   = "pos-pago-info";
             return;
@@ -711,6 +735,74 @@ function initModalPago() {
         });
     });
 
+    // Texto del botón: con ticket que paga todo no se "confirma" un cobro
+    function textoConfirmar() {
+        if (!ticketCubreTodo()) return "Confirmar";
+        const sobra = sobranteTicket();
+        return sobra > 0 ? `Devolver $${formatearMoneda(sobra)}` : "Terminar cambio";
+    }
+
+    // Ticket 123  -$50.00  [×]  /  Falta $30.00
+    // Si el ticket paga todo: efectivo y tarjeta en 0 y sin poder escribir.
+    function pintarTicket() {
+        const t     = ticketCambio();
+        const cubre = ticketCubreTodo();
+        if (filaTicket) {
+            filaTicket.hidden = !t;
+            if (t) {
+                textoTicket.textContent = `Ticket ${t.venta_id}`;
+                montoTicket.textContent = `-$${formatearMoneda(t.credito)}`;
+            }
+        }
+        if (faltaTicket) {
+            faltaTicket.hidden = !t;
+            if (t) {
+                const sobra = sobranteTicket();
+                faltaTicket.textContent = !cubre ? `Falta $${formatearMoneda(porCobrar())}`
+                    : sobra > 0 ? `Sobran $${formatearMoneda(sobra)} del ticket`
+                    : "No falta nada";
+                faltaTicket.classList.toggle("pos-pago-falta--listo", cubre);
+            }
+        }
+        if (btnTicket) btnTicket.hidden = Boolean(t);
+        [inputEfectivo, inputTarjeta].forEach(inp => {
+            const estaba = inp.disabled;
+            inp.disabled = cubre;
+            if (cubre) inp.value = "0";
+            else if (estaba) inp.value = "";
+        });
+        btnConfirmar.textContent = textoConfirmar();
+    }
+
+    // Se puso o se quitó el ticket con el modal abierto
+    function refrescarPago() {
+        pintarTicket();
+        actualizarInfoPago();
+        actualizarAvisoClip();
+        if (ticketCubreTodo()) btnConfirmar.focus();
+        else inputEfectivo.focus();
+    }
+
+    btnTicket?.addEventListener("click", () => {
+        abrirSelectorDevolucion({
+            modo: "cambio",
+            onConfirmar: async ({ ventaId, renglones, credito }) => {
+                // Solo a la cuenta que se está cobrando (no a la siguiente)
+                if (modal.classList.contains("pos-modal--hidden") || carrito.length === 0) {
+                    return "Ya no hay cuenta que cobrar. Vuelve a darle a Cobrar.";
+                }
+                setTicketCambio({ venta_id: ventaId, renglones, credito });
+                refrescarPago();
+                return null;
+            },
+        });
+    });
+
+    btnQuitarTicket?.addEventListener("click", () => {
+        limpiarTicketCambio();
+        refrescarPago();
+    });
+
     // Inicializa el modal con valores limpios cada vez que se abre
     abrirModalPago = () => {
         const total = totalConDescuento();
@@ -718,17 +810,24 @@ function initModalPago() {
         totalDisplay.textContent = formatearMoneda(total);
         inputEfectivo.value = "";
         inputTarjeta.value  = "";
+        inputEfectivo.disabled = false;
+        inputTarjeta.disabled  = false;
         infoBox.textContent = "";
         infoBox.className   = "pos-pago-info";
         btnConfirmar.disabled     = false;
         btnConfirmar.textContent  = "Confirmar";
+        if (btnQuitarTicket) btnQuitarTicket.disabled = false;
+        if (btnTicket) btnTicket.disabled = false;
+        // Si ya se había puesto un ticket a esta cuenta, se sigue viendo
+        pintarTicket();
         // Siempre listo para imprimir por default — que el cajero tenga que
         // presionar activamente para NO imprimir, no al revés. Si se quedara
         // recordado desde la venta anterior, un cajero olvidadizo dejaría de
         // imprimir tickets sin darse cuenta.
         chkImprimir.checked = true;
         modal.classList.remove("pos-modal--hidden");
-        inputEfectivo.focus();
+        if (ticketCubreTodo()) btnConfirmar.focus();
+        else inputEfectivo.focus();
         actualizarInfoPago();
 
         opcionesClip = null;
@@ -758,8 +857,12 @@ function initModalPago() {
 
         btnConfirmar.disabled    = true;
         btnConfirmar.textContent = "Procesando...";
+        if (btnQuitarTicket) btnQuitarTicket.disabled = true;
+        if (btnTicket) btnTicket.disabled = true;
 
         const imprimir = chkImprimir.checked;
+        // Con ticket de cambio el resultado dice "Cambio realizado"
+        const tipo = ticketCambio() ? "cambio" : "venta";
 
         const clip = clipElegido();
         const data = await procesarPago(efectivo, tarjeta,
@@ -782,6 +885,8 @@ function initModalPago() {
                     imprimir:         imprimir,
                     // Opcional: respuestas viejas no lo traen → null (no se pinta nada)
                     reparto_efectivo: data.reparto_efectivo ?? null,
+                    tipo:             tipo,
+                    por_revisar:      Number(data.por_revisar) || 0,
                 }
             }));
 
@@ -789,9 +894,58 @@ function initModalPago() {
         } else {
             mostrarErrorPago(data?.message || "Error al procesar la venta");
             btnConfirmar.disabled    = false;
-            btnConfirmar.textContent = "Confirmar";
+            btnConfirmar.textContent = textoConfirmar();
+            if (btnQuitarTicket) btnQuitarTicket.disabled = false;
+            if (btnTicket) btnTicket.disabled = false;
         }
     };
+}
+
+
+// ============================================================
+// 8b. Devolver dinero (solo la dueña, menú ¿Estresao?)
+// ============================================================
+
+function initDevolverDinero() {
+    const btn = document.getElementById("btn-devolver-dinero");
+    if (!btn) return;   // solo existe si entró la dueña
+    console.log("[POS:ui] initDevolverDinero");
+
+    btn.addEventListener("click", () => {
+        console.log("[POS:ui] click Devolver dinero");
+        document.getElementById("pos-menu-dropdown")?.setAttribute("hidden", "");
+        document.getElementById("pos-menu-trigger")?.setAttribute("aria-expanded", "false");
+
+        nuevaClaveDevolucion();
+        abrirSelectorDevolucion({
+            modo: "devolver",
+            onConfirmar: async ({ ventaId, renglones }) => {
+                const res = await procesarDevolucion(ventaId, renglones);
+                if (!res.ok) return res.error;
+                const data = res.data;
+
+                try { aplicarStockDeVenta(data.stock); }
+                catch (err) { console.error("[POS:ui] stock tras la devolución", err); }
+
+                document.dispatchEvent(new CustomEvent("pago-exito", {
+                    detail: {
+                        total:            data.total_venta,
+                        cambio:           data.cambio,
+                        pagado_efectivo:  data.pagado_efectivo,
+                        pagado_tarjeta:   data.pagado_tarjeta,
+                        ticket_texto:     data.ticket_texto,
+                        venta_id:         data.venta_id,
+                        url_html:         data.url_html,
+                        imprimir:         true,
+                        reparto_efectivo: data.reparto_efectivo ?? null,
+                        tipo:             "devolucion",
+                        por_revisar:      Number(data.por_revisar) || 0,
+                    }
+                }));
+                return null;
+            },
+        });
+    });
 }
 
 
@@ -804,12 +958,42 @@ function initModalResultado() {
     const modal        = document.getElementById("modal-resultado");
     const btnCerrar    = document.getElementById("cerrar-resultado");
     const boxImpresion = document.getElementById("resultado-impresion");
+    const titulo       = document.getElementById("resultado-titulo");
+    const labelTotal   = document.getElementById("resultado-total-label");
+    const porRevisar   = document.getElementById("resultado-por-revisar");
+    // Los textos de una venta normal, para dejarlos igual después de un cambio
+    const tituloVenta  = titulo?.textContent;
+    const labelVenta   = labelTotal?.textContent;
 
     document.addEventListener("pago-exito", async (e) => {
-        const { total, cambio, pagado_efectivo, pagado_tarjeta, ticket_texto, venta_id, url_html, imprimir, reparto_efectivo } = e.detail;
-        console.log(`[POS:ui] pago-exito → venta_id=${venta_id} total=${total} cambio=${cambio} imprimir=${imprimir}`);
+        const { total, cambio, pagado_efectivo, pagado_tarjeta, ticket_texto, venta_id, url_html, imprimir, reparto_efectivo, tipo, por_revisar } = e.detail;
+        console.log(`[POS:ui] pago-exito → venta_id=${venta_id} total=${total} cambio=${cambio} imprimir=${imprimir} tipo=${tipo || "venta"}`);
 
-        document.getElementById("resultado-total-venta").textContent = formatearMoneda(total);
+        // Cambio con ticket / devolución de dinero: otro título; si sale
+        // dinero, arriba va lo que se devuelve (no un total negativo).
+        const esDevolucion = tipo === "devolucion";
+        const esCambio     = tipo === "cambio";
+        let montoArriba = total;
+        let textoArriba = labelVenta;
+        if (esDevolucion) {
+            textoArriba = "Se devolvió";
+            montoArriba = Math.abs(Number(total) || 0);
+        } else if (esCambio && Number(total) < 0) {
+            textoArriba = "A devolver";
+            montoArriba = -Number(total);
+        }
+        if (titulo) titulo.textContent = esDevolucion ? "Devolución realizada" : esCambio ? "Cambio realizado" : tituloVenta;
+        if (labelTotal) labelTotal.textContent = textoArriba;
+
+        // Piezas de productos que ya no existen: van a "Por revisar"
+        if (porRevisar) {
+            const n = Math.trunc(Number(por_revisar) || 0);
+            porRevisar.hidden = n <= 0;
+            porRevisar.textContent = n === 1 ? "1 pieza fue a Por revisar"
+                : n > 1 ? `${n} piezas fueron a Por revisar` : "";
+        }
+
+        document.getElementById("resultado-total-venta").textContent = formatearMoneda(montoArriba);
         document.getElementById("resultado-recibido").textContent    = formatearMoneda(pagado_efectivo + pagado_tarjeta);
         document.getElementById("resultado-cambio").textContent      = formatearMoneda(cambio);
 

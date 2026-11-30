@@ -23,8 +23,9 @@ const PREFIJO = "pos-resultado-reparto";
 // versión (p. ej. v1 cacheada) → se oculta el bloque.
 const VERSION = 2;
 
-// Casos que sabe pintar este módulo
-const CASOS = ["varias", "una", "sin_efectivo", "sin_duena"];
+// Casos que sabe pintar este módulo ("cambio": venta con piezas que regresan
+// de un ticket, o devolución de dinero)
+const CASOS = ["varias", "una", "sin_efectivo", "sin_duena", "cambio"];
 
 const SIN_NOMBRE = "(sin nombre)";
 
@@ -98,6 +99,13 @@ function _filtrar(lista, campo, etiqueta) {
 }
 
 const _listaPasar   = (pasar)    => _filtrar(pasar, "efectivo", "pasar");
+const _listaDevolver = (lista)   => _filtrar(lista, "monto", "devolver_cliente");
+const _listaTransf   = (lista)   => _filtrar(lista, "monto", "transferencias");
+
+// {empleado_id, nombre} o null
+function _persona(valor) {
+    return (valor && typeof valor === "object") ? valor : null;
+}
 
 
 // ============================================================
@@ -125,6 +133,9 @@ function _colorDuena(item) {
         : [...primero].reduce((s, c) => s + c.charCodeAt(0), 0);
     return COLORES_OTRAS[Math.abs(semilla) % COLORES_OTRAS.length];
 }
+
+// El mismo color de cada dueña, para otras pantallas del POS (devolucion.js)
+export const colorDuena = (item) => _colorDuena(item || {});
 
 // Card con su clase BEM y su variante (p. ej. pago--efectivo)
 function _card(sufijo, variante, partes) {
@@ -213,6 +224,65 @@ function _pintarCajas(cont, r, receptora) {
     cont.append(fila);
 }
 
+// Pinta un anuncio del color de la dueña (como el de la feria)
+function _colorear(p, persona) {
+    const color = _colorDuena(persona);
+    p.style.setProperty("--pos-franja", color);
+    p.style.setProperty("--pos-feria-letra", _letraSobre(color));
+}
+
+// Devuélvele $20.00 al cliente. Sácalo de la caja de Kimberly
+// Mismo anuncio que la feria, del color de la dueña de cuya caja sale.
+function _pintarDevolverCliente(cont, devolver, r, receptora) {
+    devolver.forEach(item => {
+        const de = _persona(item.de);
+        const nombre = _nombre(de?.nombre);
+        const p = _parrafo("feria", [
+            "Devuélvele ", _monto(item.monto), " al cliente.",
+            " Sácalo de la caja de ", _duena(nombre || receptora),
+        ]);
+        _colorear(p, nombre ? de : r.receptora);
+        cont.append(p);
+    });
+}
+
+// Cambio: lo que una dueña le pasa a otra, agrupado por la que da
+//   De la caja de Kimberly
+//   [ Le pones en efectivo $30.00 a Anais ] …
+// Sin nada que pasar: "Todo el efectivo va a la caja de …" (como siempre)
+function _pintarTransferencias(cont, transferencias, r, receptora) {
+    if (!transferencias.length) {
+        if (_hayMonto(r.queda_receptora) && receptora) {
+            cont.append(_parrafo("leyenda", ["Todo el efectivo va a la caja de ", _duena(receptora)]));
+        }
+        return;
+    }
+    const grupos = new Map();
+    transferencias.forEach(t => {
+        const de = _persona(t.de);
+        const nombre = _nombre(de?.nombre);
+        const clave = Number.isInteger(de?.empleado_id) ? `id:${de.empleado_id}` : `nombre:${nombre}`;
+        if (!grupos.has(clave)) grupos.set(clave, { nombre, items: [] });
+        grupos.get(clave).items.push(t);
+    });
+    grupos.forEach(grupo => {
+        cont.append(_parrafo("leyenda", ["De la caja de ", _duena(grupo.nombre)]));
+        const fila = _el("div", "cajas");
+        grupo.items.forEach(t => {
+            const a = _persona(t.a) || {};
+            const card = _card("caja", null, [
+                _el("span", "texto", "Le pones"),
+                _el("span", "texto", "en efectivo"),
+                _el("span", "cifra", _dinero(t.monto)),
+                _llenar(_el("span", "texto"), ["a ", _duena(_nombre(a.nombre) || SIN_NOMBRE)]),
+            ]);
+            card.style.setProperty("--pos-franja", _colorDuena(a));
+            fila.append(card);
+        });
+        cont.append(fila);
+    });
+}
+
 function _pintarSinCajon(cont, r, receptora) {
     if (!_hayMonto(r.sin_cajon)) return;
     cont.append(_parrafo("aviso", [
@@ -290,10 +360,27 @@ export function pintarReparto(contenedor, r) {
         return false;
     }
 
+    // Cambio con ticket / devolución de dinero: lo que sale al cliente y lo
+    // que una dueña le pasa a otra.
+    const esCambio = caso === "cambio";
+    const devolver = esCambio ? _listaDevolver(r.devolver_cliente) : [];
+    const transferencias = esCambio ? _listaTransf(r.transferencias) : [];
+    // Si sale dinero al cliente, ESA es la feria: no se dice dos veces.
+    const conFeria = !devolver.length;
+    if (esCambio) {
+        const sinQuienDa = devolver.some(d => !_nombre(_persona(d.de)?.nombre)) && !receptora;
+        const sinNombres = transferencias.some(t => !_nombre(_persona(t.de)?.nombre));
+        if (sinQuienDa || sinNombres) {
+            _ocultar(contenedor, "cambio sin nombre de quien da", r);
+            return false;
+        }
+    }
+
     // Sin receptora no se sabe a qué caja / Clip va el dinero: mejor no decir
     // nada que mandarlo al lugar equivocado.
     const conEfectivo = caso === "varias" || caso === "una";
-    if ((conEfectivo || _hayMonto(r.sin_cajon) || _hayMonto(r.cambio)) && !receptora) {
+    const recibe = esCambio ? _hayMonto(r.recibido) : false;
+    if ((conEfectivo || recibe || _hayMonto(r.sin_cajon) || (conFeria && _hayMonto(r.cambio))) && !receptora) {
         _ocultar(contenedor, "falta la receptora", r);
         return false;
     }
@@ -304,7 +391,11 @@ export function pintarReparto(contenedor, r) {
 
     contenedor.append(_el("p", "titulo", "¿Cómo acomodo el dinero?"));
     _pintarPagos(contenedor, r, clip, nombreClip);
-    _pintarFeria(contenedor, r, receptora);
+    if (conFeria) _pintarFeria(contenedor, r, receptora);
+    if (esCambio) {
+        _pintarDevolverCliente(contenedor, devolver, r, receptora);
+        _pintarTransferencias(contenedor, transferencias, r, receptora);
+    }
     if (conEfectivo) _pintarCajas(contenedor, r, receptora);
     _pintarSinCajon(contenedor, r, receptora);
 

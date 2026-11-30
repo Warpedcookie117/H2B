@@ -18,6 +18,7 @@ class IdempotencyKey(models.Model):
         ("venta", "Venta POS"),
         ("nuevo_producto", "Registro de producto"),
         ("agregar_inventario", "Agregar inventario"),
+        ("devolucion", "Devolución de dinero"),
     ]
 
     key            = models.CharField(max_length=64, primary_key=True)
@@ -77,6 +78,10 @@ class Venta(models.Model):
         ("efectivo", "Efectivo"),
         ("tarjeta", "Tarjeta (Clip)"),
         ("mixto", "Mixto"),
+        # Cambio que el ticket pagó completo (sin efectivo ni tarjeta).
+        ("ticket", "Con ticket de cambio"),
+        # Solo renglones de devolución: salió dinero de la caja.
+        ("devolucion", "Devolución de dinero"),
     ]
 
     caja_nombre = models.CharField(max_length=100, blank=True, null=True)
@@ -113,6 +118,12 @@ class Venta(models.Model):
     clip_de = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True, blank=True,
                                 related_name="+")
 
+    # Cambio con ticket (ventas/services/devolucion_service.py): el ticket
+    # original del que regresaron piezas. total = (nuevos - descuento) -
+    # saldo del ticket, así que puede ser negativo (salió dinero al cliente).
+    ticket_cambio = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True,
+                                      related_name="cambios")
+
     def __str__(self):
         return f"Venta #{self.id} - ${self.total}"
 
@@ -130,7 +141,9 @@ class VentaDetalle(models.Model):
     # Piezas vendidas. (piezas_por_unidad viene de cuando el precio por
     # cantidad contaba cajas; desde que es precio por pieza siempre vale 1,
     # y piezas_vendidas() lo sigue respetando por si acaso.)
-    cantidad = models.PositiveIntegerField()
+    # Renglón de devolución (cambio con ticket): cantidad NEGATIVA y
+    # subtotal negativo, para que Sum(cantidad) y Sum(subtotal) se netéen solos.
+    cantidad = models.IntegerField()
     precio_unitario = models.DecimalField(max_digits=10, decimal_places=2)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2)
 
@@ -138,6 +151,12 @@ class VentaDetalle(models.Model):
     # Vacío si fue menudeo, mayoreo o docena.
     presentacion_nombre = models.CharField(max_length=40, blank=True, null=True)
     piezas_por_unidad = models.PositiveIntegerField(default=1)
+
+    # Renglón original que regresa. Si no es NULL, este es un renglón de
+    # devolución (no se identifica por atributos_snapshot: un producto puede
+    # tener un atributo llamado "tipo").
+    devuelve = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="devoluciones")
 
     @property
     def piezas(self):
