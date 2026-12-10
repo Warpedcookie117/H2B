@@ -3,7 +3,7 @@ from django.urls import path
 # POS
 from ventas.views.pos_views import (
     pos_view, procesar_venta, stock_productos, set_dueno_servicios, producto_card, clip_de_la_venta,
-    ticket_para_devolver, ticket_credito, devolver_dinero,
+    ticket_para_devolver, ticket_credito, devolver_dinero, existencias_producto,
 )
 
 # Promociones
@@ -67,6 +67,7 @@ urlpatterns = [
     path("procesar-venta/", procesar_venta, name="procesar_venta"),
     path("stock-productos/", stock_productos, name="stock_productos"),
     path("pos/producto-card/<int:producto_id>/", producto_card, name="producto_card"),
+    path("pos/existencias/<int:producto_id>/", existencias_producto, name="existencias_producto"),
     path("pos/set-dueno-servicios/", set_dueno_servicios, name="set_dueno_servicios"),
     path("pos/clip-de-la-venta/", clip_de_la_venta, name="clip_de_la_venta"),
     # Cambios con ticket y devolver dinero (solo dueñas)

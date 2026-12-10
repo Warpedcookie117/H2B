@@ -89,6 +89,10 @@ function agregarProductoMultiple(prod) {
 async function confirmarTransferirMultiple(event) {
     event.preventDefault();
 
+    // Bloqueo mientras se envía (bloquearBotonTransferir vive en transferir.js)
+    const boton = event.currentTarget;
+    if (boton?.disabled) return;
+
     const origenId = document.getElementById("transferir_multiple_origen_id").value;
     const destinoId = document.getElementById("transferir_multiple_destino").value;
 
@@ -126,6 +130,8 @@ async function confirmarTransferirMultiple(event) {
         return;
     }
 
+    bloquearBotonTransferir(boton, true);
+
     try {
         const response = await fetch(`/inventario/transferencia-multiple/${origenId}/`, {
             method: "POST",
@@ -136,7 +142,7 @@ async function confirmarTransferirMultiple(event) {
             body: JSON.stringify(payload)
         });
 
-        const result = await response.json();
+        const result = await leerRespuestaTransferencia(response);
 
         if (!result.success) {
             mostrarErrorEnModal("modalTransferirMultiple", result.errors || "Error desconocido del servidor.");
@@ -158,6 +164,8 @@ async function confirmarTransferirMultiple(event) {
 
     } catch (err) {
         console.error(err);
-        mostrarErrorEnModal("modalTransferirMultiple", "Error inesperado al realizar la transferencia múltiple.");
+        mostrarErrorEnModal("modalTransferirMultiple", err.message || "Error inesperado al realizar la transferencia múltiple.");
+    } finally {
+        bloquearBotonTransferir(boton, false);
     }
 }

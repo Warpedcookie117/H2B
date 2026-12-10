@@ -4,6 +4,7 @@ import { carrito, totalConDescuento, descuentoPct, formatearMoneda } from "./cor
 import { getCookie } from "./core.js";
 import { limpiarCarrito } from "./carrito.js";
 import { mensajeDeError } from "./devolucion.js";
+import { faltantes } from "./existencias.js";
 
 console.log("[POS:pago] Módulo cargado");
 
@@ -102,13 +103,12 @@ export function validarStock() {
         return "No hay productos en el carrito";
     }
 
-    for (const item of carrito) {
-        if (item.es_servicio || item.es_regalo) continue;
-        const stockTotal = (item.stock_piso || 0) + (item.stock_bodega || 0);
-        if (item.cantidad > stockTotal) {
-            console.warn(`[POS:pago] validarStock FALLÓ — "${item.nombre}" necesita ${item.cantidad} pero solo hay ${stockTotal} (piso=${item.stock_piso} bodega=${item.stock_bodega})`);
-            return `"${item.nombre}" no tiene stock suficiente (piso: ${item.stock_piso}, bodega: ${item.stock_bodega})`;
-        }
+    // Misma regla que el servidor (existencias.js): suma los renglones del
+    // mismo producto y deja cobrar si alcanza entre piso y bodega.
+    for (const [, f] of faltantes(carrito)) {
+        console.warn(`[POS:pago] validarStock FALLÓ — "${f.nombre}" faltan ${f.faltan}`);
+        const piezas = f.faltan === 1 ? "1 pieza" : `${f.faltan} piezas`;
+        return `"${f.nombre}": ya no hay ni en piso ni en bodega, faltan ${piezas}. Pícale a "Traer de otra ubicación".`;
     }
 
     console.log("[POS:pago] validarStock OK ✓");

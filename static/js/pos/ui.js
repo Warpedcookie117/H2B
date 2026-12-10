@@ -44,6 +44,8 @@ import { imprimirTicket } from "./impresion.js";
 import { pintarReparto } from "./reparto.js";
 import { aplicarStockDeVenta } from "./stock.js";
 import { abrirSelectorDevolucion } from "./devolucion.js";
+import { planesDeLaCuenta } from "./existencias.js";
+import { abrirTraerPiezas, initTraerPiezas, otrasUbicaciones, revisarFaltantes } from "./traer_piezas.js";
 
 
 // ============================================================
@@ -52,6 +54,8 @@ import { abrirSelectorDevolucion } from "./devolucion.js";
 
 export function initUI() {
     console.log("[POS:ui] initUI");
+
+    initTraerPiezas({ avisar: mostrarAlertaUI });
 
     // Rastrear foco para saber siempre dónde está el cursor
     document.addEventListener("focusin", (e) => {
@@ -168,6 +172,9 @@ function renderCarritoUI() {
         cont.appendChild(franja);
     }
 
+    // De dónde sale cada renglón (misma regla que el servidor al cobrar).
+    const planes = planesDeLaCuenta(carrito);
+
     for (let index = carrito.length - 1; index >= 0; index--) {
         const item = carrito[index];
         const div = document.createElement("div");
@@ -235,7 +242,7 @@ function renderCarritoUI() {
                     <button class="pos-cantidad-btn pos-cantidad-btn--mas" data-idx="${index}">+</button>
                 </div>
 
-                <div>${resolverBadge(item)}</div>
+                <div>${resolverBadge(item, planes.get(index))}</div>
                 ${item.precio_por_cantidad ? `<div>${renderPrecioCantidadBadge(item)}</div>` : ''}
                 ${item.oferta_activa ? `<div>${renderOfertaBadge(item)}</div>` : ''}
 
@@ -266,6 +273,12 @@ function renderCarritoUI() {
 
     bindCarritoListeners();
 
+    cont.querySelectorAll("[data-traer]").forEach(btn => {
+        btn.onclick = () => abrirTraerPiezas(parseInt(btn.dataset.traer));
+    });
+    // Si a algo ya no le alcanza: revisa existencias frescas y ofrece traer.
+    revisarFaltantes();
+
     const _dtRender = performance.now() - _tRender;
     if (_dtRender > 30) console.warn(`[POS:perf] ⏱️ renderCarritoUI tardó ${_dtRender.toFixed(0)}ms (${carrito.length} items)`);
 }
@@ -295,17 +308,33 @@ function renderPrecioCantidadBadge(item) {
            `Precio de ${p.nombre.toLowerCase()}: $${formatearMoneda(p.precio)} cada pieza</span>`;
 }
 
-function resolverBadge(item) {
-    if (item.cantidad <= item.stock_piso) {
+// El número del banner es lo que va a quedar después de cobrar: baja
+// conforme escaneas o cambias la cantidad (plan de existencias.js).
+function resolverBadge(item, plan) {
+    if (!plan) return "";
+    const num = (n, titulo) => `<b class="pos-stock-num" title="${titulo}">${n}</b>`;
+
+    if (plan.de === "piso") {
         return `<span class="pos-stock-badge pos-stock-badge--piso">Se descontará de Piso</span>`;
     }
-    if (item.cantidad <= item.stock_bodega) {
-        return `<span class="pos-stock-badge pos-stock-badge--bodega">Se descontará de Bodega</span>`;
+    if (plan.de === "bodega") {
+        return `<span class="pos-stock-badge pos-stock-badge--bodega">Se descontará de Bodega Interna · quedan ${num(plan.quedanBodega, "Piezas que quedan en Bodega Interna")}</span>`;
     }
-    if (item.cantidad <= (item.stock_piso || 0) + (item.stock_bodega || 0)) {
-        return `<span class="pos-stock-badge pos-stock-badge--split">Alcanza entre ambas — bodega primero</span>`;
+    if (plan.de === "ambas") {
+        return `<span class="pos-stock-badge pos-stock-badge--split">Se acabó la Bodega Interna · lo demás sale de Piso · quedan ${num(plan.quedanPiso, "Piezas que quedan en Piso")}</span>`;
     }
-    return `<span class="pos-stock-badge pos-stock-badge--sin-stock">No hay stock suficiente</span>`;
+
+    // Ya no hay ni en piso ni en bodega
+    const otras = otrasUbicaciones(item.id);
+    let extra;
+    if (otras === undefined) {
+        extra = `<span class="pos-stock-buscando">Buscando en otras ubicaciones...</span>`;
+    } else if (otras.length) {
+        extra = `<button type="button" class="pos-btn-traer" data-traer="${item.id}">Traer de otra ubicación</button>`;
+    } else {
+        extra = `<span class="pos-stock-buscando">Tampoco hay en otras ubicaciones</span>`;
+    }
+    return `<span class="pos-stock-badge pos-stock-badge--sin-stock">Ya no hay ni en piso ni en bodega · faltan ${num(plan.faltan, "Piezas que faltan")}</span>${extra}`;
 }
 
 

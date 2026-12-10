@@ -77,6 +77,11 @@ from .views.reabastecimiento import (
 
 # Precios por cantidad (Media docena, Decena, Caja)
 from .views import presentaciones
+from .mercancia_parada.api import (
+    api_mercancia_parada,
+    api_mercancia_parada_atributos,
+    api_mercancia_parada_categorias,
+)
 
 # Reportes
 from .views.reportes import (
@@ -125,6 +130,13 @@ urlpatterns = [
     # ============================
     path('categorias/', categoria_view, name='categorias'),
     path('api/categorias/', api_categorias, name='api_categorias'),
+
+    # Dashboard dueña: productos con piezas que no se vendieron en un periodo
+    path('api/mercancia-parada/', api_mercancia_parada, name='api_mercancia_parada'),
+    path('api/mercancia-parada/categorias/', api_mercancia_parada_categorias,
+         name='api_mercancia_parada_categorias'),
+    path('api/mercancia-parada/atributos/', api_mercancia_parada_atributos,
+         name='api_mercancia_parada_atributos'),
     path('api/subcategoria/<int:subcategoria_id>/atributos-valores/',
          api_atributos_valores_subcategoria, name='api_atributos_valores_subcategoria'),
     path('api/atributo-valores-global/', api_valores_atributo_global,

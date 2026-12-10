@@ -446,6 +446,7 @@ export function initEscaneo() {
         if (active && active.id === "atajo-cantidad-input") return; // input dedicado de cantidad
         if (active && active.id === "modal-variantes-buscar") return;
         if (active && active.id === "modal-variantes-cantidad") return;
+        if (active && active.id === "traer-cantidad") return;   // modal Traer piezas a Piso
 
         // Atajo *N a nivel global
         if (atajoKeydown(e)) {
@@ -454,7 +455,7 @@ export function initEscaneo() {
         }
 
         const modalAbierto = document.querySelector(
-            "#modal-pago:not(.pos-modal--hidden), #modal-resultado:not(.pos-modal--hidden), #modal-consulta-precios:not(.pos-modal--hidden)"
+            "#modal-pago:not(.pos-modal--hidden), #modal-resultado:not(.pos-modal--hidden), #modal-consulta-precios:not(.pos-modal--hidden), #modal-traer:not(.pos-modal--hidden)"
         );
         if (modalAbierto) return;
 

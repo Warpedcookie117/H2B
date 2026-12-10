@@ -12,6 +12,7 @@ Dos cajas del sistema (computadoras): "Caja Anais" y "Caja Fabiola".
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -51,7 +52,14 @@ def crear_empleado(username, first_name, rol="dueño", prioridad=None):
 
 
 # El hasher real tarda ~1.4 s por usuario; en tests no importa la seguridad.
-@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+# Estáticos simples: los tests pintan páginas (dashboard, POS) y el manifiesto
+# de collectstatic no existe o está viejo en local (collectstatic solo corre
+# en el deploy); con el manifiesto, cualquier CSS/JS nuevo tronaba el test.
+@override_settings(
+    PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"],
+    STORAGES={**settings.STORAGES, "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"}},
+)
 class VentasBaseTestCase(TestCase):
 
     def _pre_setup(self):

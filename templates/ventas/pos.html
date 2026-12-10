@@ -455,6 +455,54 @@
 </div>
 
 
+<!-- TRAER PIEZAS A PISO: ya no hay ni en piso ni en bodega, pero sí en otra
+     ubicación. Lo abre static/js/pos/traer_piezas.js. -->
+<div id="modal-traer" class="pos-modal pos-modal--hidden" role="dialog" aria-modal="true" aria-labelledby="traer-titulo"
+     data-url-transferir="{% url 'inventario:transferir_inventario' %}">
+    <div class="pos-modal-content pos-modal-content--wide pos-animate-scale pos-traer" tabindex="-1">
+
+        <h2 id="traer-titulo" class="pos-modal-titulo">Traer piezas a Piso</h2>
+        <p id="traer-aviso" class="pos-traer-aviso"></p>
+
+        <div class="pos-traer-cuerpo">
+            <div class="pos-traer-foto-col">
+                <div class="pos-traer-foto">
+                    <img id="traer-foto" alt="" width="160" height="160" hidden>
+                    <span id="traer-sin-foto">Sin foto</span>
+                </div>
+                <div class="pos-traer-quedan" aria-live="polite">
+                    <span class="pos-traer-quedan__texto">Quedan en <span id="traer-quedan-donde"></span></span>
+                    <strong id="traer-quedan" class="pos-traer-quedan__num">0</strong>
+                </div>
+            </div>
+
+            <div class="pos-traer-datos">
+                <p id="traer-nombre" class="pos-traer-nombre"></p>
+
+                <fieldset class="pos-traer-campo">
+                    <legend class="pos-traer-etiqueta">¿De dónde las traes?</legend>
+                    <div id="traer-ubicaciones" class="pos-traer-ubicaciones"></div>
+                </fieldset>
+
+                <label for="traer-cantidad" class="pos-traer-etiqueta">¿Cuántas pasas a Piso?</label>
+                <div class="pos-traer-contador">
+                    <button type="button" id="traer-menos" aria-label="Una menos">&minus;</button>
+                    <input id="traer-cantidad" type="number" inputmode="numeric" min="1" step="1" autocomplete="off">
+                    <button type="button" id="traer-mas" aria-label="Una más">+</button>
+                </div>
+            </div>
+        </div>
+
+        <p id="traer-error" class="pos-traer-error" role="alert" hidden></p>
+
+        <div class="pos-modal-botones">
+            <button type="button" id="traer-cancelar" class="pos-modal-btn pos-modal-btn--cancelar">Cancelar (Esc)</button>
+            <button type="button" id="traer-confirmar" class="pos-modal-btn pos-modal-btn--confirmar">Pasar a Piso</button>
+        </div>
+    </div>
+</div>
+
+
 <style>
   @media (max-width: 540px) {
       #modal-variantes-grid {

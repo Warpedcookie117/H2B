@@ -1,0 +1,215 @@
+<!-- MERCANCÍA PARADA: productos con piezas que no vendieron nada en el periodo.
+     Datos: inventario/mercancia_parada (API), en vivo por el WebSocket del
+     inventario. JS: static/js/mercancia_parada/main.js -->
+<section id="mercancia-parada"
+         class="mp relative bg-white border-4 border-black shadow-[8px_8px_0_0_black] p-4 sm:p-6"
+         data-api="{% url 'inventario:api_mercancia_parada' %}"
+         aria-labelledby="mp-titulo">
+
+  <div class="absolute -top-3 right-6 w-10 h-10 bg-[#FB5607] rotate-45 opacity-40 pointer-events-none" aria-hidden="true"></div>
+
+  <div class="relative flex flex-wrap items-start justify-between gap-x-4 gap-y-2 mb-1">
+    <h2 id="mp-titulo" class="text-lg font-black text-black uppercase tracking-wide min-w-0">
+      ¿De qué tengo mucho sin vender?
+    </h2>
+    <span id="mp-vivo" class="mp-vivo" data-estado="reconectando" aria-live="polite">
+      <span class="mp-vivo__punto" aria-hidden="true"></span><span data-texto>Conectando...</span>
+    </span>
+  </div>
+  <p class="text-xs font-bold text-gray-500 mb-5">
+    Productos que tienen piezas y no vendieron ni una en esos días. Entre más alta la barra, más tienes guardado.
+    Toca una barra para ver su foto y dónde están.
+  </p>
+
+  <!-- Toda la tienda / Mis productos -->
+  <div class="mp-pestanas mb-5" role="tablist" aria-label="De quién son los productos">
+    <button type="button" role="tab" class="mp-pestana" data-alcance="tienda" aria-selected="true" aria-controls="mp-lienzo">Toda la tienda</button>
+    <button type="button" role="tab" class="mp-pestana" data-alcance="mios" aria-selected="false" aria-controls="mp-lienzo" tabindex="-1">Mis productos</button>
+  </div>
+
+  <!-- Días y cuántos productos -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-2">
+    <div class="min-w-0">
+      <label for="mp-mes" class="mp-etiqueta">¿Qué días?</label>
+      <select id="mp-mes" class="mp-campo"></select>
+    </div>
+
+    <div class="min-w-0 grid grid-cols-2 gap-3 sm:col-span-1 lg:col-span-2">
+      <div class="min-w-0">
+        <label for="mp-desde" class="mp-etiqueta">Desde</label>
+        <input type="date" id="mp-desde" class="mp-campo">
+      </div>
+      <div class="min-w-0">
+        <label for="mp-hasta" class="mp-etiqueta">Hasta</label>
+        <input type="date" id="mp-hasta" class="mp-campo">
+      </div>
+    </div>
+
+    <div class="min-w-0">
+      <span id="mp-cuantos-etiqueta" class="mp-etiqueta">Productos en la gráfica</span>
+      <div class="mp-contador" role="group" aria-labelledby="mp-cuantos-etiqueta">
+        <button type="button" id="mp-menos" aria-label="Ver 10 productos menos">&minus;</button>
+        <output id="mp-cuantos" aria-live="polite">20</output>
+        <button type="button" id="mp-mas" aria-label="Ver 10 productos más">+</button>
+      </div>
+    </div>
+  </div>
+  <p id="mp-ayuda-fechas" class="text-xs font-bold text-gray-500 mb-4"></p>
+
+  <!-- Tipo de producto: ver solo una categoría o esconderla (ej. Halloween en diciembre) -->
+  <fieldset id="mp-tipo" class="mp-tipo mb-5"
+            data-api-categorias="{% url 'inventario:api_mercancia_parada_categorias' %}"
+            data-api-atributos="{% url 'inventario:api_mercancia_parada_atributos' %}"
+            data-activo="false" data-modo="solo">
+    <legend class="mp-tipo__titulo">
+      <span>¿Qué tipo de producto?</span>
+      <button type="button" id="mp-tipo-que-es" class="mp-que-es" aria-expanded="false" aria-controls="mp-tipo-explica">
+        <span aria-hidden="true">?</span><span class="sr-only">¿Cómo funciona este filtro?</span>
+      </button>
+    </legend>
+
+    <!-- Explicación: en PC sale al pasar el mouse por el "?"; en celular al tocarlo -->
+    <div id="mp-tipo-explica" class="mp-explica" hidden>
+      <p class="mp-explica__titulo">¿Cómo funciona?</p>
+      <dl class="mp-explica__lista">
+        <div>
+          <dt><span class="mp-explica__chip mp-explica__chip--solo">Ver solo</span></dt>
+          <dd>
+            La gráfica enseña nada más lo que escojas.
+            <span class="mp-explica__ej">Ver solo + Navidad = solo lo de Navidad.</span>
+          </dd>
+        </div>
+        <div>
+          <dt><span class="mp-explica__chip mp-explica__chip--esconder">Esconder</span></dt>
+          <dd>
+            La gráfica quita lo que escojas y enseña todo lo demás.
+            <span class="mp-explica__ej">Esconder + Halloween = toda la tienda menos Halloween.</span>
+          </dd>
+        </div>
+      </dl>
+      <p class="mp-explica__nota">
+        Puedes escoger toda una categoría, una subcategoría o un atributo (como Color: Negro).
+        Si no escoges categoría, ves toda la tienda.
+      </p>
+      <div class="mp-explica__pie">
+        <button type="button" class="mp-enlace" data-cerrar>Entendido</button>
+      </div>
+    </div>
+
+    <div class="mp-modo" role="radiogroup" aria-label="Qué hacer con el tipo que escojas">
+      <button type="button" role="radio" class="mp-modo__opcion" data-modo="solo" aria-checked="true">Ver solo</button>
+      <button type="button" role="radio" class="mp-modo__opcion" data-modo="esconder" aria-checked="false" tabindex="-1">Esconder</button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+      <div class="min-w-0">
+        <label for="mp-categoria" class="mp-etiqueta">Categoría</label>
+        <select id="mp-categoria" class="mp-campo" disabled><option value="">Cargando...</option></select>
+      </div>
+      <div class="min-w-0">
+        <label for="mp-subcategoria" class="mp-etiqueta">Subcategoría</label>
+        <select id="mp-subcategoria" class="mp-campo" disabled><option value="">Primero escoge categoría</option></select>
+      </div>
+      <div class="min-w-0">
+        <label for="mp-atributo" class="mp-etiqueta">Atributo</label>
+        <select id="mp-atributo" class="mp-campo" disabled><option value="">Primero escoge subcategoría</option></select>
+      </div>
+    </div>
+
+    <div class="mp-tipo__pie">
+      <p id="mp-tipo-ayuda" class="mp-tipo__ayuda" aria-live="polite"></p>
+      <button type="button" id="mp-tipo-reintentar" class="mp-enlace" hidden>Reintentar</button>
+      <button type="button" id="mp-tipo-borrar" class="mp-enlace" hidden>Borrar filtro</button>
+    </div>
+  </fieldset>
+
+  <button type="button" id="mp-nuevos" class="mp-switch mb-5" role="switch" aria-checked="false">
+    <span class="mp-switch__riel" aria-hidden="true"><span class="mp-switch__perilla"></span></span>
+    <span class="min-w-0">
+      Incluir productos nuevos
+      <span class="block normal-case tracking-normal font-bold text-gray-500 text-xs">Los que llevan menos de 30 días registrados</span>
+    </span>
+  </button>
+
+  <!-- Totales -->
+  <div class="flex flex-wrap items-stretch gap-3 mb-4">
+    <div class="mp-total bg-[#FFBE0B]">
+      <span class="mp-total__etiqueta">Productos</span>
+      <span id="mp-total-productos" class="mp-total__valor">0</span>
+    </div>
+    <div class="mp-total bg-[#06D6A0]">
+      <span class="mp-total__etiqueta">Piezas paradas</span>
+      <span id="mp-total-piezas" class="mp-total__valor">0</span>
+    </div>
+    <p id="mp-rango" class="self-center text-xs font-bold text-gray-500 min-w-0"></p>
+  </div>
+
+  <!-- Gráfica -->
+  <div id="mp-lienzo" class="mp-lienzo" role="region" aria-label="Gráfica de piezas paradas" aria-busy="false">
+    <div id="mp-grafica" class="mp-grafica"></div>
+
+    <div id="mp-aviso" class="mp-aviso" hidden>
+      <p data-texto></p>
+      <button type="button" class="mp-boton" data-reintentar hidden>Intentar otra vez</button>
+    </div>
+
+    <div id="mp-cargando" class="mp-cargando" role="status" aria-live="polite" hidden>
+      <div class="mp-cargando__caja">
+        <div class="mp-cargando__barra"><div class="mp-cargando__relleno"></div></div>
+        <p class="mp-cargando__mensaje" data-mensaje></p>
+      </div>
+    </div>
+  </div>
+  <div class="flex flex-wrap items-center justify-between gap-2 mt-2 min-h-[1.5rem]">
+    <p id="mp-viendo" class="text-xs font-bold text-gray-500 min-w-0"></p>
+    <span id="mp-desliza" class="mp-desliza" data-visible="false">
+      Desliza para ver más <span class="mp-desliza__flecha" aria-hidden="true">&rarr;</span>
+    </span>
+  </div>
+
+  <!-- Tabla y exportar -->
+  <div class="flex flex-wrap gap-3 mt-5">
+    <button type="button" id="mp-ver-tabla" class="mp-boton" aria-pressed="false" aria-controls="mp-plegable">
+      <span class="mp-boton__luz" aria-hidden="true"></span><span data-texto>Ver en tabla</span>
+    </button>
+    <button type="button" id="mp-excel" class="mp-boton mp-boton--excel" data-golpe disabled>
+      <span data-texto>Excel</span>
+    </button>
+    <button type="button" id="mp-pdf" class="mp-boton mp-boton--pdf" data-golpe disabled>
+      <span data-texto>PDF</span>
+    </button>
+  </div>
+  <p id="mp-estado-exportar" class="text-xs font-bold text-gray-600 mt-2 min-h-[1rem]" aria-live="polite"></p>
+
+  <div id="mp-plegable" class="mp-plegable mt-2" aria-hidden="true">
+    <div>
+      <div class="mp-tabla-marco">
+        <table class="mp-tabla">
+          <caption class="sr-only">Productos con piezas que no se vendieron en el periodo</caption>
+          <thead>
+            <tr>
+              <th scope="col" class="mp-num">#</th>
+              <th scope="col">Foto</th>
+              <th scope="col">Producto</th>
+              <th scope="col">Dónde están</th>
+              <th scope="col" class="mp-num">Piezas</th>
+              <th scope="col">Registrado</th>
+              <th scope="col">Última venta</th>
+              <th scope="col"><span class="sr-only">Ver producto</span></th>
+            </tr>
+          </thead>
+          <tbody id="mp-tabla-cuerpo"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Hoja de detalle (al tocar una barra). main.js la mueve a <body>. -->
+<div id="mp-hoja" class="mp mp-hoja" role="dialog" aria-modal="false" aria-labelledby="mp-hoja-nombre" hidden>
+  <div class="mp-hoja__barra">
+    <span class="mp-hoja__titulo">Detalle del producto</span>
+    <button type="button" class="mp-boton mp-hoja__cerrar" data-hoja-cerrar>Cerrar</button>
+  </div>
+  <div data-hoja-cuerpo></div>
+</div>

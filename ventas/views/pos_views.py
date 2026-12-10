@@ -712,6 +712,29 @@ def producto_card(request, producto_id):
     return render(request, "ventas/_producto_card.html", {"p": p})
 
 
+@login_required
+def existencias_producto(request, producto_id):
+    """
+    Piezas del producto en Piso, Bodega y en las demás ubicaciones, en vivo.
+    El POS lo pide cuando a la cuenta ya no le alcanza (ver traer_piezas.js).
+    """
+    empleado = getattr(request.user, "empleado", None)
+    if empleado is None or empleado.rol not in ["cajero", "dueño"]:
+        return JsonResponse({"error": "No tienes permiso."}, status=403)
+
+    sucursal_id = request.session.get("sucursal_actual")
+    if not sucursal_id:
+        return JsonResponse({"error": "Entra a una caja para usar el POS."}, status=400)
+
+    from ventas.services.existencias_service import SinPiso, existencias_para_pos
+    try:
+        return JsonResponse(existencias_para_pos(producto_id, sucursal_id))
+    except Producto.DoesNotExist:
+        return JsonResponse({"error": "Ese producto ya no existe o está desactivado."}, status=404)
+    except SinPiso:
+        return JsonResponse({"error": "La sucursal no tiene Piso configurado."}, status=400)
+
+
 def _presentaciones_json(producto):
     """Precios por cantidad del producto para data-presentaciones de la card ("[]" si no tiene)."""
     return json.dumps(presentacion_service.de_producto(producto))
