@@ -690,3 +690,28 @@ class StockTrasLaVentaTest(PosRepartoTestCase):
         data = self.client.get(reverse("ventas:promocion_productos_regalo", args=[promo.id])).json()
         self.assertEqual([(p["id"], p["stock"], p["stock_bodega"]) for p in data["productos"]],
                          [(self.prod_anais.id, 4, 7)])
+
+
+# ----------------------------------------------------------------------
+# Tope del efectivo: lo que falta + un billete grande
+# ----------------------------------------------------------------------
+
+class TopeEfectivoTest(PosRepartoTestCase):
+
+    def test_cuenta_de_993_pagada_con_1100(self):
+        # Caso real (13-dic-2026): 500 + 200 + 200 + 200 para una cuenta de $993.
+        data = self.cobrar_ok([self.item(self.prod_rosa, 993)], efectivo=1100)
+        self.assertEqual(Decimal(str(data["cambio"])), Decimal("107"))
+
+    def test_hasta_un_billete_grande_de_mas(self):
+        self.cobrar_ok([self.item(self.prod_rosa, 993)], efectivo=1993)
+
+    def test_un_cero_de_mas_no(self):
+        resp = self.cobrar([self.item(self.prod_rosa, 993)], efectivo=11000)
+        self.assertNotEqual(resp.status_code, 200)
+        self.assertIn("no puedes registrar más de $1,993.00", resp.json()["message"])
+
+    def test_cuentas_grandes_tambien_tienen_tope(self):
+        self.cobrar_ok([self.item(self.prod_rosa, 2500)], efectivo=3000)
+        resp = self.cobrar([self.item(self.prod_rosa, 2500)], efectivo=25000)
+        self.assertNotEqual(resp.status_code, 200)

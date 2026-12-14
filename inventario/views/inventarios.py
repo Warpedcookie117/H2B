@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.forms import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -732,7 +733,22 @@ def eliminar_inventario_ubicacion(request, producto_id, ubicacion_id):
             ]
         })
 
-    inventario.delete()
+    # Si todavía tenía piezas, se deja constancia en el historial del producto
+    # (si no, esas piezas desaparecerían sin rastro y el historial no cuadraría).
+    with transaction.atomic():
+        inventario = Inventario.objects.select_for_update().filter(pk=inventario.pk).first()
+        if inventario is None:
+            return JsonResponse({"success": True})
+        if inventario.cantidad_actual > 0:
+            MovimientoInventario.objects.create(
+                producto_id=producto_id,
+                tipo="salida",
+                motivo="correccion",
+                cantidad=inventario.cantidad_actual,
+                origen_id=ubicacion_id,
+                realizado_por=getattr(request.user, "empleado", None),
+            )
+        inventario.delete()
 
     return JsonResponse({"success": True})
 

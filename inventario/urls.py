@@ -77,6 +77,7 @@ from .views.reabastecimiento import (
 
 # Precios por cantidad (Media docena, Decena, Caja)
 from .views import presentaciones
+from .historial.api import api_historial_producto
 from .mercancia_parada.api import (
     api_mercancia_parada,
     api_mercancia_parada_atributos,
@@ -103,6 +104,7 @@ urlpatterns = [
     path('buscar_producto/', buscar_producto_por_codigo, name='buscar_producto'),
     path('temporadas/', temporada_view, name='temporadas'),
     path('detalle_producto/<int:producto_id>/', detalle_producto, name='detalle_producto'),
+    path('api/historial/<int:producto_id>/', api_historial_producto, name='api_historial_producto'),
     path("ubicacion/<int:ubicacion_id>/", productos_por_ubicacion, name="productos_por_ubicacion"),
     path('producto/<int:producto_id>/codigo_base64/', codigo_base64, name='codigo_base64'),
     path('api/producto/<int:producto_id>/cambiar-codigo-barras/', cambiar_codigo_barras_ajax, name='cambiar_codigo_barras'),

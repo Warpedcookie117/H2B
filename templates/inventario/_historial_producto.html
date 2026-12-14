@@ -1,0 +1,46 @@
+<!-- HISTORIAL DE MOVIMIENTOS: todo lo que pasó con las piezas de este producto.
+     Lo ven todos los roles. Datos: inventario/historial (API).
+     JS: static/js/historial_producto/main.js -->
+<section id="historial-producto"
+         class="hp border-4 border-black shadow-[6px_6px_0_0_black] overflow-hidden"
+         data-api="{% url 'inventario:api_historial_producto' producto.id %}"
+         aria-labelledby="hp-titulo">
+  <div class="bg-[#3A86FF] border-b-4 border-black px-6 py-4">
+    <h2 id="hp-titulo" class="font-black text-black uppercase tracking-widest text-lg">Historial de movimientos</h2>
+    <p class="text-black/70 font-semibold text-xs mt-0.5 uppercase tracking-widest">
+      Cada pieza que entró, salió o cambió de lugar, quién lo hizo y cuántas quedaron
+    </p>
+  </div>
+
+  <div class="bg-white p-4 sm:p-6">
+    <div class="hp-filtros" role="group" aria-label="Qué movimientos quieres ver">
+      <button type="button" class="hp-filtro" data-clase="" aria-pressed="true">
+        Todo <span class="hp-filtro__n" data-conteo="todas"></span>
+      </button>
+      <button type="button" class="hp-filtro" data-clase="transferencia" aria-pressed="false">
+        Transferencias <span class="hp-filtro__n" data-conteo="transferencia"></span>
+      </button>
+      <button type="button" class="hp-filtro" data-clase="venta" aria-pressed="false">
+        Ventas <span class="hp-filtro__n" data-conteo="venta"></span>
+      </button>
+      <button type="button" class="hp-filtro" data-clase="entrada" aria-pressed="false">
+        Entradas <span class="hp-filtro__n" data-conteo="entrada"></span>
+      </button>
+      <button type="button" class="hp-filtro" data-clase="correccion" aria-pressed="false">
+        Correcciones <span class="hp-filtro__n" data-conteo="correccion"></span>
+      </button>
+    </div>
+
+    <div id="hp-lista" class="hp-lista"></div>
+
+    <div id="hp-estado" class="hp-estado" role="status" aria-live="polite">
+      <span class="hp-estado__barra" aria-hidden="true"></span>
+      <span data-texto>Cargando historial...</span>
+      <button type="button" class="hp-enlace" data-reintentar hidden>Reintentar</button>
+    </div>
+
+    <button type="button" id="hp-mas" class="hp-mas" hidden>
+      <span data-texto>Ver más</span>
+    </button>
+  </div>
+</section>

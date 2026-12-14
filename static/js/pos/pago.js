@@ -12,10 +12,10 @@ console.log("[POS:pago] Módulo cargado");
 // a este monto, no tiene sentido recibir más que un billete de este valor.
 const BILLETE_MAXIMO = 1000;
 
-// Margen para redondeo de cambio (monedas o billete chico de más que a veces
-// se le pide al cliente para no dar el cambio en puras monedas).
-const MARGEN_REDONDEO = 50;
-const TOPE_EFECTIVO = BILLETE_MAXIMO + MARGEN_REDONDEO;
+// Tope del efectivo: lo que falta por cobrar + un billete grande. El cliente
+// junta billetes como puede (ej. cuenta de $993 pagada con 500+200+200+200 =
+// $1,100) y eso se vale; lo que se atrapa es un cero de más (ej. $11,000).
+const topeEfectivo = (restante) => Math.max(0, restante) + BILLETE_MAXIMO;
 
 // Idempotency key — se regenera ANTES de cada intento de pago.
 // Doble-tap o retry de red comparten el mismo UUID hasta que la venta
@@ -133,12 +133,12 @@ export function validarMontosPago(efectivo, tarjeta) {
         return `¿Seguro? Pusiste $${formatearMoneda(tarjeta)} en tarjeta y ${cuenta} de $${formatearMoneda(total)} — checa que no se te haya ido un cero de más.`;
     }
 
-    // Si lo que falta cubrir en efectivo es menor al billete más grande,
-    // no tiene sentido recibir más efectivo que ese billete.
+    // El efectivo puede pasarse de lo que falta, pero no por más de un billete grande.
     const restanteEfectivo = total - tarjeta;
-    if (restanteEfectivo < BILLETE_MAXIMO && efectivo > TOPE_EFECTIVO) {
-        console.warn(`[POS:pago] validarMontosPago FALLÓ — efectivo ($${efectivo.toFixed(2)}) mayor a $${TOPE_EFECTIVO} con solo $${restanteEfectivo.toFixed(2)} por cobrar en efectivo`);
-        return `Solo te faltaban $${formatearMoneda(restanteEfectivo)} por cobrar en efectivo — no puedes registrar más de $${formatearMoneda(TOPE_EFECTIVO)}. Fíjate bien cuánto dinero te dieron.`;
+    const tope = topeEfectivo(restanteEfectivo);
+    if (efectivo > tope) {
+        console.warn(`[POS:pago] validarMontosPago FALLÓ — efectivo ($${efectivo.toFixed(2)}) mayor a $${tope} con solo $${restanteEfectivo.toFixed(2)} por cobrar en efectivo`);
+        return `Solo te faltaban $${formatearMoneda(restanteEfectivo)} por cobrar en efectivo — no puedes registrar más de $${formatearMoneda(tope)}. Fíjate bien cuánto dinero te dieron.`;
     }
 
     return null;

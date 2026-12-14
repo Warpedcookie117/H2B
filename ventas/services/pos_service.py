@@ -18,8 +18,13 @@ DESCUENTOS_PERMITIDOS = (5, 10, 15)
 # valida en el navegador, un JS desactualizado o un bug futuro en el
 # modal podría guardar una venta con datos mal capturados.
 BILLETE_MAXIMO = 1000
-MARGEN_REDONDEO = 50
-TOPE_EFECTIVO = BILLETE_MAXIMO + MARGEN_REDONDEO
+
+
+def tope_efectivo(restante):
+    """Lo que falta por cobrar + un billete grande: el cliente junta billetes
+    como puede (cuenta de $993 con 500+200+200+200 = $1,100 se vale); lo que
+    se atrapa es un cero de más."""
+    return max(restante, 0) + BILLETE_MAXIMO
 
 
 class POSService:
@@ -183,13 +188,13 @@ class POSService:
                 f"${total:,.2f} — checa que no se te haya ido un cero de más."
             )
 
-        # Si lo que falta cubrir en efectivo es menor al billete más grande,
-        # no tiene sentido recibir mucho más efectivo que eso (+ margen de redondeo).
+        # El efectivo puede pasarse de lo que falta, pero no por más de un billete grande.
         restante_efectivo = total - pagado_tarjeta
-        if restante_efectivo < BILLETE_MAXIMO and pagado_efectivo > TOPE_EFECTIVO:
+        tope = tope_efectivo(restante_efectivo)
+        if pagado_efectivo > tope:
             raise ValueError(
                 f"Solo te faltaban ${restante_efectivo:,.2f} por cobrar en efectivo — no puedes "
-                f"registrar más de ${TOPE_EFECTIVO:,.2f}. Fíjate bien cuánto dinero te dieron."
+                f"registrar más de ${tope:,.2f}. Fíjate bien cuánto dinero te dieron."
             )
 
         total_pagado = pagado_efectivo + pagado_tarjeta

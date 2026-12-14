@@ -4,6 +4,10 @@
 
 {% block title %}{{ producto.nombre }}{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/historial_producto.css' %}">
+{% endblock %}
+
 {% block content %}
 
 <style>
@@ -509,6 +513,9 @@
     </div>
   </div>
 
+  <!-- HISTORIAL DE MOVIMIENTOS (todos los roles) -->
+  {% include "inventario/_historial_producto.html" %}
+
 </div>
 
 {# ============================================================ #}
@@ -651,4 +658,5 @@ function previewFotoDetalle(input) {
 {% block scripts %}
 <script src="{% static 'js/detalle_producto.js' %}"></script>
 <script type="module" src="{% static 'js/precios_cantidad/detalle.js' %}"></script>
+<script type="module" src="{% static 'js/historial_producto/main.js' %}"></script>
 {% endblock %}
