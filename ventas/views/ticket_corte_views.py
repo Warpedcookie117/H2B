@@ -1,6 +1,7 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.http import HttpResponse, JsonResponse
 from reportlab.pdfgen import canvas
 from ventas.services.ticket_service import generar_texto_ticket, imprimir_silencioso
@@ -16,6 +17,8 @@ from django.utils import timezone
 from django.contrib import messages
 from ventas.models import CorteCaja, Venta
 from sucursales.models import Sucursal, Caja
+
+CORTES_POR_PAGINA = 50
 
 
 
@@ -53,7 +56,7 @@ def tickets_cortes_caja(request, sucursal_id):
 
     cortes = CorteCaja.objects.filter(
         caja__sucursal=sucursal
-    ).order_by("-fecha")
+    ).select_related("caja", "empleado__user").order_by("-fecha", "-id")
 
     # Filtros
     fecha = request.GET.get("fecha")
@@ -67,7 +70,7 @@ def tickets_cortes_caja(request, sucursal_id):
 
     return render(request, "ventas/tickets_cortes_caja.html", {
         "sucursal": sucursal,
-        "cortes": cortes,
+        "cortes": Paginator(cortes, CORTES_POR_PAGINA).get_page(request.GET.get("page")),
     })
 
 

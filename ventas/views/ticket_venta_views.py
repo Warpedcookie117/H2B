@@ -1,5 +1,6 @@
 from django.shortcuts import redirect, render
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, render
 from ventas.models import Venta
 from django.http import HttpResponse, JsonResponse
@@ -7,6 +8,8 @@ from ventas.services.ticket_service import generar_texto_ticket, imprimir_silenc
 from reportlab.pdfgen import canvas
 from sucursales.models import Sucursal
 from django.db.models import Sum, F
+
+TICKETS_POR_PAGINA = 50
 
 @login_required
 def ticket_venta(request, venta_id):
@@ -43,7 +46,7 @@ def tickets_ventas(request, sucursal_id):
 
     ventas = Venta.objects.filter(
         caja__sucursal=sucursal
-    ).order_by("-fecha")
+    ).select_related("caja").order_by("-fecha", "-id")
 
     # Filtros
     ticket_id = request.GET.get("ticket_id")
@@ -61,7 +64,7 @@ def tickets_ventas(request, sucursal_id):
 
     return render(request, "ventas/tickets_ventas.html", {
         "sucursal": sucursal,
-        "ventas": ventas,
+        "ventas": Paginator(ventas, TICKETS_POR_PAGINA).get_page(request.GET.get("page")),
     })
 
 
