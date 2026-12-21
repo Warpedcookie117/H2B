@@ -243,13 +243,16 @@ export function agregarRegalo(id, nombre, promo_nombre, promo_id = null, parent_
 // 7. Cobro rápido (producto sin registro en sistema)
 // ============================================================
 
-export function agregarCobroRapido(precio) {
-    console.log(`[POS:carrito] agregarCobroRapido → precio=${precio}`);
+// duenaId: de quién es (obligatorio); su dinero va a ella.
+export function agregarCobroRapido(precio, duenaId) {
+    console.log(`[POS:carrito] agregarCobroRapido → precio=${precio} duena=${duenaId}`);
+    if (!duenaId) return;
     carrito.push({
         id:              `cr_${Date.now()}`,
         es_cobro_rapido: true,
         es_servicio:     true,   // reutiliza la ruta de servicio en el backend
         nombre:          "Prod. sin registro",
+        duena_id:        duenaId,
         cantidad:        1,
         precio_aplicado: precio,
         stock_piso:      Infinity,
@@ -257,6 +260,15 @@ export function agregarCobroRapido(precio) {
     });
     console.log(`[POS:carrito] cobro rápido agregado. Total items: ${carrito.length}`);
     actualizarTotales();
+    onCarritoActualizado();
+}
+
+
+export function cambiarDuenaCobroRapido(index, duenaId) {
+    const item = carrito[index];
+    if (!item?.es_cobro_rapido || !duenaId || item.duena_id === duenaId) return;
+    console.log(`[POS:carrito] cambiarDuenaCobroRapido → ${item.id} duena=${duenaId}`);
+    item.duena_id = duenaId;
     onCarritoActualizado();
 }
 

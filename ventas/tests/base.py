@@ -73,6 +73,9 @@ class VentasBaseTestCase(TestCase):
         cls.rosa = crear_empleado("rosa", "Rosa", prioridad=1)
         cls.anais = crear_empleado("anais", "Anais", prioridad=2)
         cls.yareli = crear_empleado("yareli", "Yareli", prioridad=3)
+        for e in (cls.rosa, cls.anais, cls.yareli):
+            e.sale_en_sin_registro = True
+            e.save(update_fields=["sale_en_sin_registro"])
         cls.cajero = crear_empleado("cajero", "Cajero", rol="cajero")
 
         cls.sucursal = Sucursal.objects.create(nombre="Sucursal Centro", dueño_servicios=cls.rosa)

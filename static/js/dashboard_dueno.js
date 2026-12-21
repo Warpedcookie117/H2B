@@ -365,8 +365,8 @@ function actualizarVentasHoy() {
             }
 
             // Tarjeta "¿Cuánto llevo yo?" (efectivo/tarjeta/total). El desglose
-            // productos/servicios/sin registro solo existe en la página de la
-            // responsable de servicios; a las demás no les sale.
+            // productos/servicios/sin registro solo trae lo que le toca a cada
+            // dueña (servicios y vales, solo la responsable de servicios).
             if (data.mis_ventas) {
                 const elEf = document.getElementById("dueno-ahorita-efectivo");
                 const elTa = document.getElementById("dueno-ahorita-tarjeta");

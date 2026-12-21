@@ -295,8 +295,8 @@ def generar_texto_ticket(obj):
                 lineas += renglon("  En su Clip:", fila["tarjeta"])
             serv = fila["servicios"]
             if serv:
-                # Servicios (incl. "Prod. sin registro"): siempre de la
-                # responsable de servicios, dentro de SU bloque.
+                # Servicios (de la responsable) y "Prod. sin registro" (de la
+                # que escogieron al cobrar), dentro del bloque de cada una.
                 lineas.append(_sep_punteado().rstrip())
                 if not fila["especial"]:
                     lineas += renglon("  Sus productos:", fila["productos"])

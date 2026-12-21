@@ -1,3 +1,5 @@
+import math
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from ventas.models import Venta, VentaDetalle, Promocion
@@ -25,6 +27,16 @@ def tope_efectivo(restante):
     como puede (cuenta de $993 con 500+200+200+200 = $1,100 se vale); lo que
     se atrapa es un cero de más."""
     return max(restante, 0) + BILLETE_MAXIMO
+
+
+def _centavos(monto):
+    """
+    Pesos → centavos enteros. El cobro se compara así: con decimales, $9.00
+    menos 15% da 7.6499999 y el pago exacto de $7.65 se rechazaba. MISMO
+    redondeo que centavos() de static/js/pos/core.js: si cambia uno, cambia
+    el otro, o la pantalla y el servidor pueden diferir por un centavo.
+    """
+    return math.floor(float(monto) * 100 + 0.5)
 
 
 class POSService:
@@ -101,6 +113,22 @@ class POSService:
                 ticket_cambio.get("venta_id"), ticket_cambio.get("renglones"), bloquear=True,
             )
 
+        # Producto sin registro: sin dueña no se cobra (el dinero va a ella).
+        from ventas.services.reparto import duenas_sin_registro, es_sin_registro
+        duenas = {}
+        if any(es_sin_registro(i) for i in carrito):
+            duenas = {e.id: e for e in duenas_sin_registro()}
+            for i in carrito:
+                if not es_sin_registro(i):
+                    continue
+                if not i.get("duena_id"):
+                    # También cae aquí una pestaña del POS que no se recargó.
+                    raise ValueError("Falta escoger de quién es el producto sin registro. "
+                                     "Si no te sale la opción, recarga la página (F5).")
+                if i["duena_id"] not in duenas:
+                    raise ValueError("Esa dueña no se puede escoger. Quita el producto sin registro "
+                                     "y vuélvelo a agregar.")
+
         detalles = []
         subtotal = 0
 
@@ -120,6 +148,7 @@ class POSService:
                     "precio_unitario": precio_unitario,
                     "subtotal":        subtotal_item,
                     "atributos_snap":  {"tipo": "servicio"},
+                    "duena":           duenas[item["duena_id"]] if es_sin_registro(item) else None,
                 })
             elif item.get("es_regalo"):
                 producto = Producto.objects.get(pk=item["producto_id"])
@@ -166,30 +195,38 @@ class POSService:
         # DEBE coincidir con los botones data-pct de templates/ventas/pos.html;
         # si agregas uno allá y no aquí, la venta se guarda SIN descuento.
         pct = descuento_pct if descuento_pct in DESCUENTOS_PERMITIDOS else 0
-        descuento = subtotal * (pct / 100)
-        total = subtotal - descuento
+        subtotal_c = _centavos(subtotal)
+        descuento_c = math.floor(subtotal_c * pct / 100 + 0.5)
+        total_c = subtotal_c - descuento_c
+        efectivo_c = _centavos(pagado_efectivo)
+        tarjeta_c = _centavos(pagado_tarjeta)
 
         # 2b) Con ticket de cambio el total es lo nuevo menos lo que vale el
         # ticket (puede quedar negativo) y los pagos se validan contra lo
         # que falta por cobrar.
-        total_venta = total
+        total_venta_c = total_c
         if calculo is not None:
-            total_venta = round(total - float(calculo["credito"]), 2)
-            if total_venta <= 0 and (pagado_efectivo > 0 or pagado_tarjeta > 0):
+            total_venta_c = total_c - _centavos(calculo["credito"])
+            if total_venta_c <= 0 and (efectivo_c > 0 or tarjeta_c > 0):
                 raise ValueError("El ticket ya paga todo. No cobres nada.")
-            total = max(0, total_venta)
+            total_c = max(0, total_venta_c)
+
+        # De regreso a pesos, ya cerrados a centavos.
+        subtotal, descuento = subtotal_c / 100, descuento_c / 100
+        total, total_venta = total_c / 100, total_venta_c / 100
+        pagado_efectivo, pagado_tarjeta = efectivo_c / 100, tarjeta_c / 100
 
         # 3) Validar pagos
 
         # La tarjeta nunca da cambio: no puede cobrar más que el total de la cuenta.
-        if pagado_tarjeta > total:
+        if tarjeta_c > total_c:
             raise ValueError(
                 f"¿Seguro? Pusiste ${pagado_tarjeta:,.2f} en tarjeta y la cuenta es de "
                 f"${total:,.2f} — checa que no se te haya ido un cero de más."
             )
 
         # El efectivo puede pasarse de lo que falta, pero no por más de un billete grande.
-        restante_efectivo = total - pagado_tarjeta
+        restante_efectivo = (total_c - tarjeta_c) / 100
         tope = tope_efectivo(restante_efectivo)
         if pagado_efectivo > tope:
             raise ValueError(
@@ -197,16 +234,14 @@ class POSService:
                 f"registrar más de ${tope:,.2f}. Fíjate bien cuánto dinero te dieron."
             )
 
-        total_pagado = pagado_efectivo + pagado_tarjeta
-        if total_pagado < total:
+        falta_c = total_c - efectivo_c - tarjeta_c
+        if falta_c > 0:
             raise ValueError(
-                f"Todavía te faltan ${total - total_pagado:,.2f} por cobrar para completar el pago."
+                f"Todavía te faltan ${falta_c / 100:,.2f} por cobrar para completar el pago."
             )
 
         # Cálculo de cambio
-        cambio = pagado_efectivo - max(0, total - pagado_tarjeta)
-        if cambio < 0:
-            cambio = 0
+        cambio = max(0, -falta_c) / 100
         if total_venta < 0:
             cambio = -total_venta   # lo que sobra del ticket se le devuelve
 
@@ -232,7 +267,7 @@ class POSService:
         clip_de_id = None
         if pagado_tarjeta > 0:
             from ventas.services.clip_service import clip_de_la_venta
-            clip_de_id = clip_de_la_venta(carrito, caja, max(0, total - pagado_tarjeta), clip_empleado_id)
+            clip_de_id = clip_de_la_venta(carrito, caja, restante_efectivo, clip_empleado_id)
 
         # 6) Crear Venta
         venta = Venta.objects.create(
@@ -270,6 +305,7 @@ class POSService:
                     cantidad=d["cantidad"],
                     precio_unitario=d["precio_unitario"],
                     subtotal=d["subtotal"],
+                    duena=d["duena"],
                 )
             else:
                 producto = d["producto"]

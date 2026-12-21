@@ -61,7 +61,7 @@
           <span class="font-bold">${{ fila.tarjeta|floatformat:2 }}</span>
         </div>
         {% if fila.servicios %}
-        {# Los servicios siempre son de la responsable de servicios: van dentro de SU recuadro. #}
+        {# Servicios (de la responsable) y sin registro (de la que escogieron al cobrar): dentro del recuadro de cada una. #}
         <div class="border-t-2 border-dotted border-black mt-1.5 pt-1.5 space-y-0.5 text-xs">
           {% if not fila.especial %}
           <div class="flex justify-between pl-2">

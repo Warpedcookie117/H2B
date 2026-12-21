@@ -224,7 +224,11 @@ function _pintarCajas(cont, r, receptora) {
     cont.append(fila);
 }
 
-// Pinta un anuncio del color de la dueña (como el de la feria)
+// Pinta algo del color de la dueña: el anuncio de la feria y los botones
+// "¿De quién es?" del cobro rápido (ui.js)
+export function colorearDuena(p, persona) {
+    _colorear(p, persona);
+}
 function _colorear(p, persona) {
     const color = _colorDuena(persona);
     p.style.setProperty("--pos-franja", color);

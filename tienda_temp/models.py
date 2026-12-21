@@ -36,6 +36,10 @@ class Empleado(PerfilBase):
         help_text="Desempate para dar el cambio cuando dos dueñas venden lo mismo en una cuenta. "
                   "1 = primero. Vacío = después de las que tienen número, por orden alfabético.",
     )
+    sale_en_sin_registro = models.BooleanField(
+        default=False,
+        help_text="Sale en el Cobro rápido del POS para escoger de quién es un producto sin registro.",
+    )
 
     def __str__(self):
         return f"{self.user.username} ({self.rol})"

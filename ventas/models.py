@@ -158,6 +158,12 @@ class VentaDetalle(models.Model):
     devuelve = models.ForeignKey("self", on_delete=models.SET_NULL, null=True, blank=True,
                                  related_name="devoluciones")
 
+    # De quién es un "Prod. sin registro" (cobro rápido): la que escogió la
+    # cajera; el dinero va a ella. Vacío en lo demás y en los de antes de
+    # dic-2026, que son de la responsable de servicios de la sucursal.
+    duena = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name="+")
+
     @property
     def piezas(self):
         return self.cantidad * self.piezas_por_unidad

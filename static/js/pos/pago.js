@@ -1,6 +1,6 @@
 // pago.js — Lógica pura del pago
 
-import { carrito, totalConDescuento, descuentoPct, formatearMoneda } from "./core.js";
+import { carrito, centavos, totalConDescuento, descuentoPct, formatearMoneda } from "./core.js";
 import { getCookie } from "./core.js";
 import { limpiarCarrito } from "./carrito.js";
 import { mensajeDeError } from "./devolucion.js";
@@ -39,7 +39,7 @@ function obtenerIdempotencyKey() {
 
 let _ticketCambio = null;
 
-const _centavos = (n) => Math.round(n * 100) / 100;
+const _centavos = (n) => centavos(n) / 100;
 
 export function ticketCambio() {
     return _ticketCambio;
@@ -134,7 +134,7 @@ export function validarMontosPago(efectivo, tarjeta) {
     }
 
     // El efectivo puede pasarse de lo que falta, pero no por más de un billete grande.
-    const restanteEfectivo = total - tarjeta;
+    const restanteEfectivo = _centavos(total - tarjeta);
     const tope = topeEfectivo(restanteEfectivo);
     if (efectivo > tope) {
         console.warn(`[POS:pago] validarMontosPago FALLÓ — efectivo ($${efectivo.toFixed(2)}) mayor a $${tope} con solo $${restanteEfectivo.toFixed(2)} por cobrar en efectivo`);
@@ -153,7 +153,7 @@ export function validarPago(efectivo, tarjeta) {
     }
 
     const total = porCobrar();
-    const recibido = efectivo + tarjeta;
+    const recibido = _centavos(efectivo + tarjeta);
     console.log(`[POS:pago] validarPago → efectivo=${efectivo} tarjeta=${tarjeta} total=${total.toFixed(2)} recibido=${recibido.toFixed(2)}`);
 
     const errorMontos = validarMontosPago(efectivo, tarjeta);
@@ -179,6 +179,7 @@ function carritoParaServidor() {
         if (p.es_servicio) return {
             es_servicio:     true,
             nombre_servicio: p.nombre,
+            duena_id:        p.duena_id ?? null,   // solo cobro rápido: de quién es
             cantidad:        1,
             precio_aplicado: Number(p.precio_aplicado) || 0,
         };

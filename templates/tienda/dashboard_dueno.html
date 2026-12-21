@@ -96,16 +96,19 @@
       <div class="absolute top-0 right-0 w-10 h-10 bg-black opacity-10 rotate-45"></div>
 
       <!-- Su fila del corte de hoy: a la responsable de servicios se le
-           suman servicios y "Prod. sin registro" (su dinero está en su caja
-           y en su Clip) y se le desglosan debajo de "Vendiste hoy". -->
+           suman servicios, y a cada una el "Prod. sin registro" que le tocó
+           (su dinero está en su caja y en su Clip). Se desglosan debajo de
+           "Vendiste hoy". -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <p class="text-xs font-black uppercase text-black/60 tracking-widest">Vendiste hoy</p>
           <p id="dueno-ahorita-total" class="text-3xl font-black text-[#FF006E] tabular-nums">${{ ventas_hoy_dueno.total|default:0 }}</p>
-          {% if es_responsable_servicios %}
+          {% if es_responsable_servicios or vende_sin_registro %}
           <div class="mt-1 space-y-0.5 text-xs font-bold text-black/70 tabular-nums">
             <p>Tus productos: $<span id="dueno-ahorita-productos">{{ ventas_hoy_dueno.productos|default:0 }}</span></p>
+            {% if es_responsable_servicios %}
             <p>Servicios: $<span id="dueno-ahorita-servicios">{{ ventas_hoy_dueno.servicios|default:0 }}</span></p>
+            {% endif %}
             <p>Prod. sin registro: $<span id="dueno-ahorita-sin-registro">{{ ventas_hoy_dueno.sin_registro|default:0 }}</span></p>
           </div>
           {% endif %}

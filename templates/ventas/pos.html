@@ -16,6 +16,10 @@
     window.DUENOS               = {{ duenos_json|safe }};
     window.DUENO_SERVICIOS_ID   = {{ dueno_servicios_id|default:"null" }};
 </script>
+{{ duenas_sin_registro|json_script:"duenas-sin-registro" }}
+<script>
+    window.DUENAS_SIN_REGISTRO  = JSON.parse(document.getElementById("duenas-sin-registro").textContent);
+</script>
 
 <!-- WRAPPER POS -->
 <div class="pos-wrapper">
@@ -678,7 +682,7 @@
 
 <!-- MODAL COBRO RÁPIDO — sumadora integrada -->
 <div id="modal-cobro-rapido" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.65);align-items:center;justify-content:center;padding:.75rem;">
-    <div style="background:#fff;border:4px solid black;box-shadow:10px 10px 0 0 black;width:100%;max-width:360px;padding:1.25rem;position:relative;">
+    <div class="pos-cr-caja" style="background:#fff;border:4px solid black;box-shadow:10px 10px 0 0 black;width:100%;max-width:360px;padding:1.25rem;position:relative;">
 
         <!-- Header -->
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:4px solid black;padding-bottom:.6rem;margin-bottom:.75rem;">
@@ -751,6 +755,18 @@
             <input id="cr-precio" type="number" min="0.01" step="0.01" placeholder="0.00"
                    style="width:100%;border:4px solid black;padding:.4rem .65rem;font-weight:700;
                           font-size:1.25rem;outline:none;box-shadow:4px 4px 0 0 black;background:#fffbe6;">
+        </div>
+
+        <!-- De quién es: sin escoger no se agrega (el dinero va a ella) -->
+        <div style="margin-bottom:.65rem;">
+            <p id="cr-duena-titulo" style="font-size:.65rem;font-weight:900;text-transform:uppercase;letter-spacing:.1em;margin-bottom:.25rem;color:#111;">
+                ¿De quién es?
+            </p>
+            <div id="cr-duenas" class="pos-duenas" role="group" aria-labelledby="cr-duena-titulo">
+                {% for d in duenas_sin_registro %}
+                <button type="button" class="pos-duena-btn" data-duena="{{ d.id }}" aria-pressed="false">{{ d.nombre }}</button>
+                {% endfor %}
+            </div>
         </div>
 
         <!-- Error -->

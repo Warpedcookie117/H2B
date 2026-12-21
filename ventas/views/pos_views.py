@@ -143,6 +143,10 @@ def pos_view(request):
     sucursal_obj = Sucursal.objects.select_related("dueño_servicios__user").get(id=sucursal_id)
     dueno_servicios_id = sucursal_obj.dueño_servicios_id or ""
 
+    # Quiénes salen en el cobro rápido para decir de quién es lo sin registro.
+    from ventas.services.reparto import duenas_sin_registro, nombre_de
+    duenas_sin_reg = [{"id": e.id, "nombre": nombre_de(e)} for e in duenas_sin_registro()]
+
     duenos_json = "[]"
     if es_dueno:
         duenos = list(
@@ -167,6 +171,7 @@ def pos_view(request):
             "es_dueno":           es_dueno,
             "duenos_json":        duenos_json,
             "dueno_servicios_id": dueno_servicios_id,
+            "duenas_sin_registro": duenas_sin_reg,
         },
     )
 
@@ -258,6 +263,7 @@ def procesar_venta(request):
                     "es_servicio":    item.get("es_servicio", False),
                     "es_regalo":      item.get("es_regalo", False),
                     "nombre_servicio": item.get("nombre_servicio", ""),
+                    "duena_id":       item.get("duena_id"),
                     "promo_id":       item.get("promo_id"),
                     "promo_nombre":   item.get("promo_nombre", ""),
                     # Media docena / decena / caja: el servidor revisa su precio.

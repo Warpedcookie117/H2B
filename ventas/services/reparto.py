@@ -24,6 +24,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Count, DecimalField, F, Prefetch, Sum
 
 from inventario.models import Producto
+from tienda_temp.models import Empleado
 from ventas.models import Venta, VentaDetalle
 
 CENT = Decimal("0.01")
@@ -109,7 +110,7 @@ def ventas_para_desglose(ventas_qs):
     proporción de cada una depende de TODOS los renglones de la venta.
     """
     return ventas_qs.select_related("caja__sucursal__dueño_servicios__user", "clip_de__user").prefetch_related(
-        Prefetch("detalles", queryset=VentaDetalle.objects.select_related("producto__dueño__user"))
+        Prefetch("detalles", queryset=VentaDetalle.objects.select_related("producto__dueño__user", "duena__user"))
     )
 
 
@@ -148,6 +149,18 @@ def _concepto_servicio(item):
     return nombre or "Servicio"
 
 
+def es_sin_registro(item):
+    """¿Este renglón del carrito (dict del POS) es un cobro rápido?"""
+    nombre = str(item.get("nombre_servicio") or "").strip()
+    return bool(item.get("es_servicio")) and nombre.casefold() == CONCEPTO_SIN_REGISTRO.casefold()
+
+
+def duenas_sin_registro():
+    """Las que se pueden escoger en el cobro rápido."""
+    return (Empleado.objects.filter(rol="dueño", sale_en_sin_registro=True, user__is_active=True)
+            .select_related("user").order_by("user__first_name", "id"))
+
+
 def _clasificar(item, venta):
     """
     (Grupo, Empleado dueña del cajón | None, concepto | None), o None si es
@@ -161,7 +174,8 @@ def _clasificar(item, venta):
     if tipo == "servicio":
         concepto = _concepto_servicio(item)
         caja = venta.caja
-        ds = caja.sucursal.dueño_servicios if caja is not None else None
+        # Sin registro: de la que escogieron al cobrar. Los servicios, de la responsable.
+        ds = item.duena or (caja.sucursal.dueño_servicios if caja is not None else None)
         if ds is not None:
             return Grupo(("empleado", ds.id), nombre_de(ds), ds.id, "servicio"), ds, concepto
         return GRUPO_SERVICIOS_SIN_RESPONSABLE, None, concepto
@@ -685,7 +699,8 @@ def receptora_de_carrito(carrito, caja):
     La que más vende en el carrito, ANTES de cobrar, con la misma regla que
     el reparto de la venta ya guardada: base = precio × cantidad de sus
     renglones (regalos no cuentan, servicios van a la responsable de
-    servicios de la sucursal). Solo lee, no guarda nada.
+    servicios de la sucursal y lo sin registro a la que escogieron). Solo
+    lee, no guarda nada.
 
     carrito: lo mismo que el POS manda a procesar_venta.
     Devuelve {"empleado", "nombre", "para_las_demas"}: "para_las_demas" es
@@ -697,13 +712,17 @@ def receptora_de_carrito(carrito, caja):
            if not item.get("es_servicio") and not item.get("es_regalo")}
     productos = Producto.objects.select_related("dueño__user").in_bulk([i for i in ids if i])
     responsable = caja.sucursal.dueño_servicios if caja is not None else None
+    sin_registro = ({e.id: e for e in duenas_sin_registro()}
+                    if any(es_sin_registro(i) for i in carrito) else {})
 
     filas = []
     empleados = {}
     for item in carrito:
         if item.get("es_regalo"):
             continue
-        if item.get("es_servicio"):
+        if es_sin_registro(item):
+            emp = sin_registro.get(item.get("duena_id")) or responsable
+        elif item.get("es_servicio"):
             emp = responsable
         else:
             producto = productos.get(item.get("producto_id"))

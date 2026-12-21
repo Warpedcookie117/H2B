@@ -72,8 +72,10 @@ class PosRepartoTestCase(VentasBaseTestCase):
             "es_servicio": False,
         }
 
-    def item_servicio(self, precio, nombre="Prod. sin registro", cantidad=1):
+    def item_servicio(self, precio, nombre="Prod. sin registro", cantidad=1, duena=None):
         return {
+            # Solo cuenta en "Prod. sin registro"; por default, la responsable.
+            "duena_id": (duena or self.rosa).id,
             "producto_id": None,
             "cantidad": cantidad,
             "precio_aplicado": precio,

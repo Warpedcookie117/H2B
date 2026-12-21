@@ -120,7 +120,8 @@ def _mas_vendidos_dueno(empleado, filtro_fecha):
     Servicios y productos sin código de barras no tienen caso desglosarlos
     uno por uno en un top — se agrupan en una sola barra cada uno:
     "Servicios" (atribuidos vía Sucursal.dueño_servicios, ya que un
-    renglón de servicio no tiene Producto ligado) y "Productos sin código".
+    renglón de servicio no tiene Producto ligado), "Productos sin código" y
+    "Prod. sin registro" (los que le tocaron a ella en el cobro rápido).
     """
     productos = (
         VentaDetalle.objects
@@ -145,8 +146,15 @@ def _mas_vendidos_dueno(empleado, filtro_fecha):
             producto__isnull=True,
             atributos_snapshot__tipo="servicio",
             venta__caja__sucursal__dueño_servicios=empleado,
+            duena__isnull=True,
             **filtro_fecha,
         )
+        .aggregate(cantidad=piezas_vendidas())["cantidad"] or 0
+    )
+
+    sin_registro = (
+        VentaDetalle.objects
+        .filter(duena=empleado, **filtro_fecha)
         .aggregate(cantidad=piezas_vendidas())["cantidad"] or 0
     )
 
@@ -155,6 +163,8 @@ def _mas_vendidos_dueno(empleado, filtro_fecha):
         resultado.append({"nombre": "Productos sin código", "cantidad": sin_codigo})
     if servicios > 0:
         resultado.append({"nombre": "Servicios", "cantidad": servicios})
+    if sin_registro > 0:
+        resultado.append({"nombre": "Prod. sin registro", "cantidad": sin_registro})
     resultado.sort(key=lambda x: -x["cantidad"])
     return resultado[:10]
 
@@ -409,8 +419,9 @@ def dashboard_dueno(request):
     context = {
         "productos_dueno": productos_dueno,
         "mes": mes,                                        # card del mes: efectivo / Clip / por día
-        # Solo a la responsable de servicios se le desglosa productos /
-        # servicios / sin registro (hoy) y los vales del mes; a las demás, no.
+        # Productos / sin registro (hoy): a las que salen en el cobro rápido.
+        # Servicios y vales: solo a la responsable de servicios.
+        "vende_sin_registro": empleado.sale_en_sin_registro,
         "es_responsable_servicios": empleado.sucursales_como_responsable_servicios.exists(),
         "ventas_hoy_dueno": ventas_hoy_dueno,              # card "ahorita" (efectivo/tarjeta)
         "ventas_hoy_dueno_por_caja": ventas_hoy_dueno_por_caja,  # mismo, desglosado por caja

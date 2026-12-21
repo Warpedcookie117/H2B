@@ -91,7 +91,7 @@ def _estados(venta, bloquear=False):
     menos los de devolución). bloquear: select_for_update de los renglones
     del ticket para que dos cambios a la vez no regresen la misma pieza.
     """
-    qs = VentaDetalle.objects.filter(venta=venta).select_related("producto__dueño__user").order_by("id")
+    qs = VentaDetalle.objects.filter(venta=venta).select_related("producto__dueño__user", "duena__user").order_by("id")
     if bloquear:
         qs = qs.select_for_update(of=("self",))
     detalles = list(qs)
@@ -243,6 +243,7 @@ def aplicar_devolucion(venta, calculo, empleado, sucursal):
             precio_unitario=(monto / k).quantize(CENT, rounding=ROUND_HALF_UP),
             subtotal=-monto,
             devuelve=orig,
+            duena=orig.duena,
         )
         if est.tipo == "servicio":
             continue

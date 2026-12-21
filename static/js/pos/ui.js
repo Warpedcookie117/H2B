@@ -4,6 +4,7 @@ console.log("[POS:ui] Módulo cargado");
 
 import {
     carrito,
+    centavos,
     descuentoPct,
     setDescuentoPct,
     setOnCarritoActualizado,
@@ -20,6 +21,7 @@ import {
     cambiarModoPrecio,
     agregarServicio,
     agregarCobroRapido,
+    cambiarDuenaCobroRapido,
 } from "./carrito.js";
 
 import {
@@ -41,7 +43,7 @@ import {
 import { actualizarTotales } from "./totales.js";
 import { escalonesDe } from "./precios.js";
 import { imprimirTicket } from "./impresion.js";
-import { pintarReparto } from "./reparto.js";
+import { pintarReparto, colorearDuena } from "./reparto.js";
 import { aplicarStockDeVenta } from "./stock.js";
 import { abrirSelectorDevolucion } from "./devolucion.js";
 import { planesDeLaCuenta } from "./existencias.js";
@@ -207,10 +209,22 @@ function renderCarritoUI() {
                 <div>
                     <span class="pos-stock-badge" style="background:#FB5607;color:white;">Sin registro</span>
                 </div>
+                <div class="pos-duenas pos-duenas--carrito" role="group" aria-label="¿De quién es?"></div>
                 <div class="pos-precio-aplicado">
                     $<span>${item.precio_aplicado.toFixed(2)}</span>
                 </div>
             `;
+            // De quién es: se puede corregir antes de cobrar
+            div.querySelector(".pos-duenas").append(...(window.DUENAS_SIN_REGISTRO || []).map(d => {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "pos-duena-btn";
+                b.textContent = d.nombre;
+                b.setAttribute("aria-pressed", String(d.id === item.duena_id));
+                colorearDuena(b, { empleado_id: d.id, nombre: d.nombre });
+                b.onclick = () => cambiarDuenaCobroRapido(index, d.id);
+                return b;
+            }));
         } else if (item.es_servicio) {
             div.innerHTML = `
                 <div class="pos-carrito-item-header">
@@ -739,7 +753,7 @@ function initModalPago() {
         const errorMontos = validarMontosPago(efectivo, tarjeta);
         if (errorMontos) return mostrarErrorPago(errorMontos);
 
-        const diferencia = (efectivo + tarjeta) - total;
+        const diferencia = centavos(efectivo + tarjeta - total) / 100;
         if (diferencia < 0) {
             infoBox.textContent = `Faltan $${formatearMoneda(Math.abs(diferencia))} por pagar`;
             infoBox.className   = "pos-pago-info pos-pago-info--falta";
@@ -1208,6 +1222,22 @@ function initModalCobroRapido() {
         }
     }
 
+    // ── De quién es ──
+    let _duenaId = null;
+    const _duenaBtns = document.querySelectorAll("#cr-duenas [data-duena]");
+    function _elegirDuena(id) {
+        _duenaId = id;
+        _duenaBtns.forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.duena) === id)));
+    }
+    _duenaBtns.forEach(b => {
+        colorearDuena(b, { empleado_id: Number(b.dataset.duena), nombre: b.textContent });
+        b.addEventListener("mousedown", (e) => e.preventDefault()); // el foco se queda en el precio
+        b.addEventListener("click", () => {
+            _elegirDuena(Number(b.dataset.duena));
+            document.getElementById("cr-error").style.display = "none";
+        });
+    });
+
     // Exponer para botones del HTML
     window._crPressKey = _pressKey;
 
@@ -1215,6 +1245,7 @@ function initModalCobroRapido() {
     function abrirCobroRapido() {
         console.log("[POS:ui] abrirCobroRapido");
         _buf = ""; _accum = 0; _lastOp = "+"; _multiplier = null;
+        _elegirDuena(null); // cada producto se escoge de nuevo
         _syncDisplay();
         _syncTotal();
         const tape = _tape();
@@ -1252,8 +1283,13 @@ function initModalCobroRapido() {
             precioInput?.focus();
             return;
         }
+        if (!_duenaId) {
+            err.textContent = "Escoge de quién es el producto";
+            err.style.display = "block";
+            return;
+        }
         err.style.display = "none";
-        agregarCobroRapido(Math.round(precio * 100) / 100);
+        agregarCobroRapido(Math.round(precio * 100) / 100, _duenaId);
         window.cerrarCobroRapido();
     };
 

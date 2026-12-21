@@ -35,10 +35,17 @@ export function totalSinDescuento() {
     return total;
 }
 
+// Pesos → centavos enteros. Sin esto, $9.00 menos 15% daba 7.6499999 y el
+// pago exacto de $7.65 se rechazaba. MISMO redondeo que _centavos() de
+// ventas/services/pos_service.py: si cambia uno, cambia el otro.
+export function centavos(monto) {
+    return Math.floor((Number(monto) || 0) * 100 + 0.5);
+}
+
 export function totalConDescuento() {
-    let total = totalSinDescuento();
-    if (descuentoPct > 0) total *= (1 - descuentoPct / 100);
-    return total;
+    const subtotal = centavos(totalSinDescuento());
+    const descuento = Math.floor(subtotal * descuentoPct / 100 + 0.5);
+    return (subtotal - descuento) / 100;
 }
 
 
