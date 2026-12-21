@@ -123,7 +123,9 @@ CHANNEL_LAYERS = {
 if DATABASE_URL:
     DATABASES = {
         'default': dj_database_url.config(
-            conn_max_age=600,
+            # 0 = cerrar al terminar cada petición. Con workers ASGI (Uvicorn) Django no
+            # reutiliza las conexiones: se juntan hasta llenar las 100 de Postgres.
+            conn_max_age=0,
             ssl_require=True
         )
     }
