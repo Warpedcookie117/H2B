@@ -98,7 +98,9 @@ class MovimientosDjango:
 
     def cambiar_monto(self, movimiento_id, monto, actor_id):
         with transaction.atomic():
-            m = self._vivos().select_for_update().get(pk=movimiento_id)
+            # Solo se aparta el movimiento: Postgres no puede apartar la
+            # persona del LEFT JOIN (los gastos no tienen persona).
+            m = self._vivos().select_for_update(of=("self",)).get(pk=movimiento_id)
             if m.monto != monto:
                 if m.monto_original is None:
                     m.monto_original = m.monto
