@@ -5,6 +5,8 @@ from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
 
+from main import pwa_views
+
 # Importar vistas reales desde login.py
 from tienda_temp.views.login import (
     contacto,
@@ -15,6 +17,10 @@ from tienda_temp.views.login import (
 urlpatterns = [
     # Página principal (landing)
     path('', TemplateView.as_view(template_name='tienda/landing.html'), name='landing'),
+    # PWA (app instalable; sin internet solo muestra el aviso)
+    path('manifest.webmanifest', pwa_views.manifest, name='pwa_manifest'),
+    path('sw.js', pwa_views.service_worker, name='pwa_sw'),
+    path('offline/', pwa_views.offline, name='pwa_offline'),
     # Admin
     path('admin/', admin.site.urls),
 

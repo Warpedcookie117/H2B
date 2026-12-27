@@ -8,7 +8,24 @@
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="{% static 'img/logotienda.png' %}">
-  <link rel="apple-touch-icon" href="{% static 'img/logotienda.png' %}">
+  <link rel="apple-touch-icon" href="{% static 'img/pwa/icon-192.png' %}">
+
+  <!-- PWA: app instalable (solo funciona con internet, ver main/pwa_views.py) -->
+  <link rel="manifest" href="{% url 'pwa_manifest' %}">
+  <meta name="theme-color" content="#dc2626">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Modelo">
+  <script>
+    // Chrome/Edge avisan aquí que se puede instalar; puede llegar antes de
+    // que cargue el sidebar, por eso se escucha desde el <head>.
+    window._pwaInstalar = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      window._pwaInstalar = e;
+      document.dispatchEvent(new Event("pwa-instalable"));
+    });
+  </script>
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -120,5 +137,54 @@ document.addEventListener("DOMContentLoaded", () => {
 {% endif %}
 
 {% block scripts %}{% endblock %}
+
+<!-- Aviso de "sin internet" para la página que ya está abierta (p. ej. el POS):
+     el service worker solo cubre al cambiar de página. -->
+<div id="avisoSinInternet" role="alert"
+     class="hidden fixed top-0 inset-x-0 z-[100] bg-red-700 text-white text-center font-bold px-4 py-2 border-b-4 border-black">
+  Se fue el internet. No cobres hasta que regrese; apunta las ventas en papel.
+</div>
+<script>
+  (function () {
+    const aviso = document.getElementById("avisoSinInternet");
+    const pintar = () => aviso.classList.toggle("hidden", navigator.onLine);
+    window.addEventListener("online", pintar);
+    window.addEventListener("offline", pintar);
+    pintar();
+
+    // Botón "Instalar app" del sidebar. Ya instalada (ventana propia) no sale.
+    const btn = document.getElementById("btn-instalar-app");
+    const yaInstalada = window.matchMedia("(display-mode: standalone)").matches
+                        || navigator.standalone === true;
+    const esIphone = /iphone|ipad|ipod/i.test(navigator.userAgent)
+                     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (btn && !yaInstalada) {
+      const mostrar = () => { btn.style.display = ""; };
+      if (window._pwaInstalar) mostrar();
+      document.addEventListener("pwa-instalable", mostrar);
+      // En iPhone no hay aviso del navegador: el botón explica cómo.
+      if (esIphone) mostrar();
+
+      btn.addEventListener("click", async () => {
+        if (window._pwaInstalar) {
+          window._pwaInstalar.prompt();
+          const r = await window._pwaInstalar.userChoice;
+          window._pwaInstalar = null;
+          if (r.outcome === "accepted") btn.style.display = "none";
+        } else if (esIphone) {
+          alert('Para instalarla: toca el botón Compartir (el cuadrito con flecha) y luego "Agregar a inicio".');
+        }
+      });
+      window.addEventListener("appinstalled", () => { btn.style.display = "none"; });
+    }
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("{% url 'pwa_sw' %}", { scope: "/" })
+          .catch((e) => console.warn("[PWA] no se registró el service worker:", e));
+      });
+    }
+  })();
+</script>
 </body>
 </html>
