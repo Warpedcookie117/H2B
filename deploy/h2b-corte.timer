@@ -1,0 +1,11 @@
+# Todos los días a las 3 am hora de México (el servidor está en UTC).
+# Persistent: si el servidor estaba apagado a esa hora, corre al prender.
+[Unit]
+Description=H2B corte automatico a las 3 am
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 America/Mexico_City
+Persistent=true
+
+[Install]
+WantedBy=timers.target

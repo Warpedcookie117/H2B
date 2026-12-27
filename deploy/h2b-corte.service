@@ -1,0 +1,12 @@
+# Corte automático de las cajas que se quedaron sin cortar.
+# Lo arranca h2b-corte.timer; el deploy (.github/workflows/deploy.yml) lo instala.
+[Unit]
+Description=H2B corte automatico de cajas
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/H2B
+EnvironmentFile=/root/H2B/.env
+ExecStart=/root/H2B/venv/bin/python manage.py corte_automatico

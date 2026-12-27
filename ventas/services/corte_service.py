@@ -200,20 +200,26 @@ def generar_corte_para_fecha(caja, fecha):
     cortes y $44k de más al sumar tickets). Si no queda ninguna venta sin
     cortar, no crea nada y devuelve None.
     """
-    ventas = Venta.objects.filter(caja=caja, fecha__date=fecha, cortes__isnull=True)
-    if not ventas.exists():
-        return None
-
-    total_general = totales_caja(ventas)["total"]
-
-    # Mismo desglose que el ticket de corte (reparto.py): montos ya con
-    # descuento, servicios dentro de la fila de la responsable de servicios.
-    totales_dueno = {
-        f["nombre"]: float(f["total"])
-        for f in desglose_por_dueno(ventas_para_desglose(ventas))
-    }
-
     with transaction.atomic():
+        # Bloquea la caja: el corte de las 3 am y alguien entrando a la caja
+        # a la misma hora no deben cortar dos veces las mismas ventas.
+        type(caja).objects.select_for_update().filter(pk=caja.pk).first()
+
+        ventas = Venta.objects.filter(caja=caja, fecha__date=fecha, cortes__isnull=True)
+        ids = list(ventas.values_list("id", flat=True))
+        if not ids:
+            return None
+        ventas = Venta.objects.filter(id__in=ids)
+
+        total_general = totales_caja(ventas)["total"]
+
+        # Mismo desglose que el ticket de corte (reparto.py): montos ya con
+        # descuento, servicios dentro de la fila de la responsable de servicios.
+        totales_dueno = {
+            f["nombre"]: float(f["total"])
+            for f in desglose_por_dueno(ventas_para_desglose(ventas))
+        }
+
         corte = CorteCaja.objects.create(
             caja=caja,
             empleado=None,
@@ -228,6 +234,44 @@ def generar_corte_para_fecha(caja, fecha):
         caja_chica.al_cerrar_corte(corte, hasta=corte.fecha, dia=fecha)
 
     return corte
+
+
+# Si una caja nunca ha tenido corte, cuántos días hacia atrás revisa el corte
+# de las 3 am.
+DIAS_ATRAS_SIN_CORTE = 7
+
+
+def cortes_automaticos(ahora=None):
+    """
+    Corte de las 3 am (comando corte_automatico, temporizador en deploy/):
+    corta cada caja que se quedó sin cortar, un corte por día pendiente.
+    Antes el automático solo se hacía al entrar a la caja; si el POS se
+    quedaba abierto de un día para otro, el corte manual del día siguiente
+    juntaba los dos días (cortes 485 y 490, dic-2026).
+
+    Solo toma ventas POSTERIORES al último corte de la caja y de antes de
+    hoy: hay ventas viejas sin corte (may-jul 2026, de antes de que el corte
+    funcionara como ahora) que no se deben cortar de golpe.
+    Devuelve la lista de cortes creados.
+    """
+    from sucursales.models import Caja
+
+    ahora = ahora or timezone.now()
+    hoy = timezone.localtime(ahora).date()
+    creados = []
+    for caja in Caja.objects.order_by("id"):
+        pendientes = Venta.objects.filter(caja=caja, cortes__isnull=True, fecha__date__lt=hoy)
+        ultimo = CorteCaja.objects.filter(caja=caja).order_by("-fecha").values_list("fecha", flat=True).first()
+        if ultimo is not None:
+            pendientes = pendientes.filter(fecha__gt=ultimo)
+        else:
+            pendientes = pendientes.filter(fecha__date__gte=hoy - timedelta(days=DIAS_ATRAS_SIN_CORTE))
+        dias = sorted({timezone.localtime(f).date() for f in pendientes.values_list("fecha", flat=True)})
+        for dia in dias:
+            corte = generar_corte_para_fecha(caja, dia)
+            if corte is not None:
+                creados.append(corte)
+    return creados
 
 
 def efectivo_del_corte(corte, filas):

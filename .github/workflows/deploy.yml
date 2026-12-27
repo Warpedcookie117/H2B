@@ -34,4 +34,8 @@ jobs:
             venv/bin/python manage.py collectstatic --noinput --clear
             echo "=== restart h2b ==="
             systemctl restart h2b
+            echo "=== temporizador del corte de las 3 am ==="
+            cp deploy/h2b-corte.service deploy/h2b-corte.timer /etc/systemd/system/
+            systemctl daemon-reload
+            systemctl enable --now h2b-corte.timer
             echo "=== DEPLOY OK ==="

@@ -92,6 +92,7 @@ def entrar_caja_ajax(request):
         if corte_auto is not None:
             request.session["caja_actual"] = caja.id
             request.session["sucursal_actual"] = caja.sucursal_id
+            request.session["caja_dia"] = hoy.isoformat()
 
             return JsonResponse({
                 "redirect": f"/ventas/ticket-corte/{corte_auto.id}/"
@@ -99,6 +100,9 @@ def entrar_caja_ajax(request):
 
     request.session["caja_actual"] = caja.id
     request.session["sucursal_actual"] = caja.sucursal_id
+    # Día en que entró: al cambiar el día se cierra su sesión
+    # (main/middleware/sucursal_middleware.py).
+    request.session["caja_dia"] = hoy.isoformat()
 
     return JsonResponse({"ok": True})
 
